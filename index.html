@@ -262,7 +262,7 @@
   }
   // ── "저장" 이라고 적힌 모든 버튼 옆에도 ✋ 붙이기 ──
   // 버튼이 직접 파일을 만드는 경우(엑셀·이미지 저장 등)에는 그 파일을, 앱 안에만 저장하는 버튼이면 '전체 데이터 백업 파일'을 끌어서 저장합니다.
-  var SAVE_SKIP = /인쇄|PDF|위치|폴더|설정|복원|끌어서|다시 저장|자동|저장소|저장되었|선택/;
+  var SAVE_SKIP = /불러|가져오|인쇄|PDF|위치|폴더|설정|복원|끌어서|다시 저장|자동|저장소|저장되었|선택/;
   var FILE_FN = /\.download\s*=|LJSave|createObjectURL|saveWithPicker|saveBlobWithPicker|saveWorkbookWithPicker|writeFile|exportAllBackup|exportSingleDoc/;
   function producesFile(el){
     try {
@@ -295,9 +295,134 @@
       el.insertAdjacentElement('afterend', chip);
     });
   }
+  // ════════ ✋ 끌어 놓아 불러오기 — 파일을 불러오는 버튼마다 ✋ 표시를 붙입니다 ════════
+  // 폴더·바탕화면의 파일을 ✋ 위에 놓으면, 파일 선택 창 없이 그 버튼의 불러오기가 실행됩니다.
+  var LOAD_TXT = /불러|가져오|열기|복원|업로드|첨부|파일|사진|이미지|엑셀|📂|📁|⬆|📎|🖼/;
+  var LOAD_PLAIN = /불러오기|위치기억열기|(DXF|DWG|파일|도면|JSON|CSV|엑셀|백업)[^\n]{0,8}(열기|가져오기)/i; // 코드로 연결된 버튼용
+  var LOAD_SKIP = /붙여넣기|GitHub|휴대폰|체크한|끌어서|검색결과|내역|목록|▾|저장 위치|폴더/i;
+  var FILE_OPEN = /type\s*=\s*\\?['"]file|showOpenFilePicker|(?:File|Xlsx|Inp|Input|inp|input)\w*['"]?\)?\s*\.click\(\)/;
+  function isFileInput(x){ return !!x && x.tagName === 'INPUT' && x.type === 'file'; }
+  function fnOpens(fn, W, depth){
+    var src = Function.prototype.toString.call(fn);
+    if (FILE_OPEN.test(src)) return true;
+    if (depth > 0) return false;
+    var re = /\b((?:open|pick|choose|import|load)\w*)\s*\(/gi, m;
+    while ((m = re.exec(src))) { var f = W[m[1]]; if (typeof f === 'function' && f !== fn && fnOpens(f, W, depth + 1)) return true; }
+    return false;
+  }
+  function opensFile(el){
+    try {
+      if (el.tagName === 'LABEL') return isFileInput(el.control);
+      var doc = el.ownerDocument, W = doc.defaultView, oc = el.getAttribute('onclick');
+      if (oc) {
+        var d = /getElementById\(['"]([\w-]+)['"]\)\.click/.exec(oc);
+        if (d) return isFileInput(doc.getElementById(d[1]));
+        if (FILE_OPEN.test(oc)) return true;
+        var re = /([A-Za-z_$][\w$]*)\s*\(/g, m;
+        while ((m = re.exec(oc))) { var f = W[m[1]] || window[m[1]]; if (typeof f === 'function' && fnOpens(f, W, 0)) return true; }
+        return false;
+      }
+      return typeof el.onclick === 'function' && fnOpens(el.onclick, W, 0);
+    } catch(e){ return false; }
+  }
+  function acceptOk(input, f){
+    var list = (input.accept || '').toLowerCase().split(',').map(function(x){ return x.trim(); }).filter(Boolean);
+    return !list.length || list.some(function(x){
+      if (x.charAt(0) === '.') return f.name.toLowerCase().endsWith(x);
+      if (!f.type) return true;
+      return x.slice(-2) === '/*' ? f.type.indexOf(x.slice(0, -1)) === 0 : f.type === x;
+    });
+  }
+  var loadBusy = false;
+  function dropLoad(el, wins, files, handles){
+    if (loadBusy) { toast('앞의 파일을 불러오는 중입니다. 잠시 뒤 다시 놓아 주세요.'); return; }
+    loadBusy = true;
+    var done = false, saved = [], timer = null;
+    function swap(o, k, v){ saved.push([o, k, Object.prototype.hasOwnProperty.call(o, k), o[k]]); o[k] = v; }
+    function finish(){
+      if (done) return; done = true; loadBusy = false; clearTimeout(timer);
+      saved.forEach(function(x){ try { if (x[2]) x[0][x[1]] = x[3]; else delete x[0][x[1]]; } catch(e){} });
+    }
+    function give(input){
+      if (done) return; finish();
+      var W = input.ownerDocument.defaultView, list = input.multiple ? files : files.slice(0, 1);
+      var bad = list.filter(function(f){ return !acceptOk(input, f); })[0];
+      if (bad) { toast('⚠️ "' + bad.name + '" 은(는) 이 버튼에서 불러올 수 없는 형식입니다. (가능: ' + input.accept + ')'); return; }
+      try {
+        var dt = new W.DataTransfer(); list.forEach(function(f){ dt.items.add(f); });
+        input.value = ''; input.files = dt.files;
+        input.dispatchEvent(new W.Event('input', { bubbles: true }));
+        input.dispatchEvent(new W.Event('change', { bubbles: true }));
+        toast('✋ "' + list[0].name + '"' + (list.length > 1 ? ' 외 ' + (list.length - 1) + '개' : '') + ' 불러오기를 실행했습니다.');
+      } catch(e){ console.error(e); toast('파일을 불러오지 못했습니다. 버튼을 눌러 선택해 주세요.'); }
+    }
+    if (isFileInput(el)) return give(el);
+    if (el.tagName === 'LABEL' && isFileInput(el.control)) return give(el.control);
+    wins.forEach(function(w){
+      try {
+        var P = w.HTMLInputElement.prototype, oc = P.click, osp = P.showPicker, od = P.dispatchEvent;
+        swap(P, 'click', function(){ if (this.type === 'file') return give(this); return oc.apply(this, arguments); });
+        if (osp) swap(P, 'showPicker', function(){ if (this.type === 'file') return give(this); return osp.apply(this, arguments); });
+        swap(P, 'dispatchEvent', function(ev){ if (this.type === 'file' && ev && ev.type === 'click') { give(this); return true; } return od.call(this, ev); });
+        if (w.showOpenFilePicker) swap(w, 'showOpenFilePicker', function(o){
+          var list = (o && o.multiple) ? handles : handles.slice(0, 1);
+          setTimeout(function(){ finish(); toast('✋ 끌어 놓은 파일로 불러오기를 실행했습니다.'); }, 0);
+          return Promise.all(list);
+        });
+      } catch(e){ console.warn('[LJSave] 불러오기 준비 실패', e); }
+    });
+    timer = setTimeout(function(){ finish(); toast('이 화면에서는 파일 불러오기가 시작되지 않았습니다. 버튼을 직접 눌러 확인해 주세요.'); }, 4000);
+    try { el.click(); } catch(e){ finish(); console.warn('[LJSave] 불러오기 실행 실패', e); }
+  }
+  function makeLoadChip(el, wins, label){
+    var chip = el.ownerDocument.createElement('span');
+    chip.textContent = label || '✋'; chip.setAttribute('data-lj-chip', 'load');
+    chip.title = '끌어서 불러오기 — 폴더나 바탕화면의 파일을 여기에 끌어다 놓으세요';
+    chip.style.cssText = 'display:inline-block;margin:0 4px;padding:1px 6px;border:1px dashed #2563eb;border-radius:6px;background:#eff6ff;color:#1e3a8a;font:12px "Malgun Gothic",system-ui,sans-serif;cursor:copy;vertical-align:middle;user-select:none';
+    function hot(on){ chip.style.background = on ? '#bfdbfe' : '#eff6ff'; }
+    chip.addEventListener('click', function(e){ e.stopPropagation(); e.preventDefault(); toast('✋ 불러올 파일을 이 표시 위에 끌어다 놓으세요.'); });
+    ['dragenter','dragover'].forEach(function(t){ chip.addEventListener(t, function(e){ e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; hot(true); }); });
+    chip.addEventListener('dragleave', function(){ hot(false); });
+    chip.addEventListener('drop', function(e){
+      e.preventDefault(); e.stopPropagation(); hot(false);
+      var files = Array.prototype.slice.call(e.dataTransfer.files || []);
+      if (!files.length) { toast('파일을 끌어다 놓아 주세요.'); return; }
+      var items = Array.prototype.filter.call(e.dataTransfer.items || [], function(i){ return i.kind === 'file'; });
+      var handles = files.map(function(f, i){
+        var fake = { kind: 'file', name: f.name, getFile: function(){ return Promise.resolve(f); } };
+        try { if (items[i] && items[i].getAsFileSystemHandle) return items[i].getAsFileSystemHandle().then(function(h){ return h || fake; }, function(){ return fake; }); } catch(x){}
+        return Promise.resolve(fake);
+      });
+      dropLoad(el, wins, files, handles);
+    });
+    return chip;
+  }
+  function scanLoadButtons(doc, wins){
+    var W = doc.defaultView;
+    doc.querySelectorAll('button,label,[onclick],input[type="file"]').forEach(function(el){
+      try {
+        if (el.__ljChip || el.closest('#ljDragDock,#ljp,[data-lj-chip]')) return;
+        if (isFileInput(el)) {
+          if (el.hidden || W.getComputedStyle(el).display === 'none' || el.closest('label')) return; // 숨은 입력칸은 버튼 쪽에 붙임
+        } else {
+          if (el.querySelector('button,[onclick]')) return;
+          var t = (el.textContent || '').trim();
+          if (!t || t.length > 40 || LOAD_SKIP.test(t)) return;
+          if (t.indexOf('저장') >= 0 && !/불러|가져오|열기/.test(t)) return;
+          var coded = !el.getAttribute('onclick') && el.tagName === 'BUTTON' && LOAD_PLAIN.test(t);
+          if (!coded && !(LOAD_TXT.test(t) && opensFile(el))) return;
+        }
+        el.__ljChip = true;
+        var chip = makeLoadChip(el, wins);
+        if (el.tagName === 'DIV' || el.tagName === 'LI') { chip.style.float = 'right'; el.appendChild(chip); }
+        else el.insertAdjacentElement('afterend', chip);
+      } catch(e){ console.warn('[LJSave] ✋ 불러오기 붙이기 실패', e); }
+    });
+  }
   function attachDrags(doc, wins, ids){
     var sel = DRAG_SEL + (ids && ids.length ? ',' + ids.map(function(i){ return '#' + i; }).join(',') : '');
     function scan(){
+      try { scanLoadButtons(doc, wins); } catch(e){ console.warn('[LJSave] ✋ 불러오기 버튼 붙이기 실패', e); }
       try {
         doc.querySelectorAll(sel).forEach(function(el){
           if (el.__ljChip) return;
@@ -315,27 +440,6 @@
     if (doc.body) start(); else doc.addEventListener('DOMContentLoaded', start);
   }
   attachDrags(document, [window]);
-
-  // ── 화면 왼쪽 아래에 항상 보이는 ✋ 끌어서 저장 ──
-  function buildDock(){
-    if (document.getElementById('ljDragDock')) return;
-    var dock = document.createElement('div'); dock.id = 'ljDragDock';
-    dock.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147482000;display:flex;flex-direction:column;gap:6px;align-items:flex-start;font:12px "Malgun Gothic",system-ui,sans-serif';
-    var head = document.createElement('div');
-    head.style.cssText = 'background:#1e293b;color:#fff;border-radius:8px;padding:3px 8px;font-weight:700;cursor:pointer';
-    head.textContent = '✋ 끌어서 저장 ▾'; head.title = '눌러서 접기/펼치기';
-    var box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:6px';
-    head.onclick = function(){ box.style.display = (box.style.display === 'none') ? 'flex' : 'none'; try { localStorage.setItem('ljDockHidden', box.style.display === 'none' ? '1' : ''); } catch(e){} };
-    [['✋ 현재 문서 끌어서 저장', 'exportSingleDoc()'], ['✋ 전체 데이터 끌어서 저장', 'exportAllBackup()']].forEach(function(d){
-      var fake = document.createElement('span'); fake.setAttribute('onclick', d[1]);
-      var chip = makeChip(fake, [window], d[0]);
-      chip.style.cssText += ';margin:0;padding:7px 12px;font-size:13px;font-weight:700;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.25);border:2px dashed #475569;border-radius:10px';
-      box.appendChild(chip);
-    });
-    dock.appendChild(head); dock.appendChild(box); document.body.appendChild(dock);
-    try { if (localStorage.getItem('ljDockHidden')) box.style.display = 'none'; } catch(e){}
-  }
-  if (document.body) buildDock(); else document.addEventListener('DOMContentLoaded', buildDock);
 
   window.LJSave = {
     save: save,
