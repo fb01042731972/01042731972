@@ -803,6 +803,8 @@
 #leTopWho .le-who.me{border-color:#fca5a5}
 #leTopWho .le-who.dm{pointer-events:auto;cursor:pointer}
 #leTopWho .le-who.dm:hover{background:#e0f2fe;border-color:#7dd3fc}
+#leTopWho .le-who.me.has-n{pointer-events:auto;cursor:pointer}
+#leTopWho .le-who-n{display:inline-block;min-width:15px;height:15px;margin-left:5px;padding:0 4px;box-sizing:border-box;border-radius:9999px;background:#ef4444;color:#fff;font-size:10px;font-weight:800;line-height:15px;text-align:center;vertical-align:top}
 #leNameGate input.le-name-in{width:100%;box-sizing:border-box;text-align:center;font-size:26px;font-weight:800;letter-spacing:8px;border:2px solid #cbd5e1;border-radius:10px;padding:10px 6px;outline:none}
 #leNameGate input.le-name-in:focus{border-color:#146C8E}
 </style>
@@ -1922,7 +1924,98 @@ window.getLeBoardClient = function(){
   }
   function leChatSaveConvUnreadMap(map){
     try { localStorage.setItem(LE_CONV_UNREAD_KEY, JSON.stringify(map)); } catch(e){}
+    leUnreadUI();
   }
+  // ── 🔴 안 읽은 숫자 표시 + 안 읽은 곳부터 보기 ──
+  let leChatDataReady = false, leChatPendingAuto = false, leChatAnchor = null, leChatFollowUntil = 0;
+  const leChatSeen = new Set(); // 이번 접속에서 실제로 본 메시지
+  function leChatIsWatching(){
+    const w = document.getElementById('leChatWindow');
+    return !!w && w.style.display === 'flex' && !document.hidden;
+  }
+  // 숫자 갱신: 왼쪽 위 접속자 칸(상대별 1:1, 내 칸은 전체 합계) + 우측 하단 채팅 버튼
+  function leUnreadUI(){
+    const map = leChatConvUnreadMap();
+    const total = Object.keys(map).reduce(function(a, k){ return a + (map[k] || 0); }, 0);
+    document.querySelectorAll('#leTopWho .le-who').forEach(function(el){
+      const me = el.classList.contains('me'), name = el.getAttribute('data-name');
+      if (!me && !name) return;
+      const n = me ? total : (map[String(name).trim().normalize('NFC')] || 0);
+      let b = el.querySelector('.le-who-n');
+      if (n > 0) {
+        if (!b) { b = document.createElement('b'); b.className = 'le-who-n'; el.insertBefore(b, el.querySelector('span[style*="display:block"]')); }
+        b.textContent = n > 99 ? '99+' : n;
+      } else if (b) b.remove();
+      el.classList.toggle('has-n', n > 0);
+    });
+    const win = document.getElementById('leChatWindow'), badge = document.getElementById('leChatUnreadBadge');
+    if (win && badge) {
+      const show = win.style.display !== 'flex' && total > 0;
+      leChatUnreadCount = show ? total : 0;
+      badge.style.display = show ? 'block' : 'none';
+      badge.innerText = leChatUnreadCount;
+    }
+  }
+  function leChatMsgId(m){ return m.id != null ? String(m.id) : (m.sender + '|' + m.created_at); }
+  function leChatFindFirstUnread(key, hint){
+    const me = leChatNorm(leChatNickname);
+    const list = leChatMsgCache.filter(function(m){ return leChatConvKeyOf(m) === key && leChatNorm(m.sender) !== me && !leChatSeen.has(leChatMsgId(m)); });
+    const count = hint || leChatConvUnreadMap()[key] || 0;
+    const last = (leChatReadState[key] || {})[leChatNickname];
+    let u = last ? list.filter(function(m){ return new Date(m.created_at) > new Date(last); }) : [];
+    if (!u.length && count > 0) u = list.slice(-count);
+    return u.length ? { msg: u[0], id: leChatMsgId(u[0]), n: u.length } : null;
+  }
+  // 지금 방을 '본다': 첫 안읽은 글 위치를 잡아 그린 뒤 읽음 처리
+  function leChatSeeThread(hint){
+    const key = leChatActiveConv;
+    if (leChatViewMode !== 'thread' || key === null) return;
+    if (!leChatDataReady || !leChatIsWatching()) { leChatRenderThread(key); return; }
+    const f = leChatFindFirstUnread(key, hint);
+    if (f) leChatAnchor = { key: key, id: f.id, n: f.n, jump: true };
+    leChatMsgCache.forEach(function(m){ if (leChatConvKeyOf(m) === key) leChatSeen.add(leChatMsgId(m)); });
+    leChatRenderThread(key);
+    const map = leChatConvUnreadMap();
+    delete map[key];
+    leChatSaveConvUnreadMap(map);
+    leChatRenderConvList();
+    leChatMarkRead(key);
+  }
+  // 안 읽은 방 중 가장 먼저 온 글이 있는 방으로 들어감
+  function leChatOpenUnread(){
+    const map = leChatConvUnreadMap();
+    let best = null, bestAt = Infinity;
+    Object.keys(map).forEach(function(k){
+      if (!(map[k] > 0)) return;
+      const f = leChatFindFirstUnread(k);
+      if (!f) { if (leChatMsgCache.length) delete map[k]; return; }
+      const t = new Date(f.msg.created_at).getTime();
+      if (t < bestAt) { best = k; bestAt = t; }
+    });
+    leChatSaveConvUnreadMap(map);
+    if (best !== null) { window.leChatSwitchTab('chat'); window.leChatOpenConv(best); }
+    else leChatSeeThread();
+  }
+  function leChatScrollToUnread(){
+    const box = document.getElementById('leChatMessages');
+    const line = box && box.querySelector('.le-unread-line');
+    if (line) box.scrollTop += line.getBoundingClientRect().top - box.getBoundingClientRect().top - 6;
+  }
+  // 위쪽 사진이 늦게 불러와져도 안읽은 위치를 유지 (직접 스크롤하면 해제)
+  document.addEventListener('load', function(e){
+    if (Date.now() < leChatFollowUntil && e.target.closest && e.target.closest('#leChatMessages')) leChatScrollToUnread();
+  }, true);
+  ['wheel','touchstart','mousedown'].forEach(function(type){
+    document.addEventListener(type, function(e){
+      if (e.target.closest && e.target.closest('#leChatMessages')) leChatFollowUntil = 0;
+    }, { capture: true, passive: true });
+  });
+  function leChatSeeIfUnread(){
+    if (leChatIsWatching() && leChatViewMode === 'thread' && leChatConvUnreadMap()[leChatActiveConv] > 0) leChatSeeThread();
+  }
+  document.addEventListener('visibilitychange', leChatSeeIfUnread);
+  window.addEventListener('focus', leChatSeeIfUnread);
+  function leChatOnHidden(){ leChatAnchor = null; leChatPendingAuto = false; leUnreadUI(); }
   function leChatConvKeyOf(msg){
     // 전체 공개 메시지는 '' 로, 1:1 비밀 대화는 상대방 닉네임으로 묶는다
     if (!msg.receiver) return '';
@@ -1946,7 +2039,7 @@ window.getLeBoardClient = function(){
     document.head.appendChild(s);
   }
 
-  window.leChatToggle = function(){
+  window.leChatToggle = function(keepRoom){
     const win = document.getElementById('leChatWindow');
     if (win.style.display === 'none' || win.style.display === '') {
       win.style.display = 'flex';
@@ -1957,8 +2050,12 @@ window.getLeBoardClient = function(){
       leChatInit();
       leChatUpdateBlinkState();
       leChatTrackPresence();
+      if (keepRoom !== true) {
+        if (leChatDataReady) leChatOpenUnread(); else leChatPendingAuto = true;
+      }
     } else {
       win.style.display = 'none';
+      leChatOnHidden();
     }
   };
 
@@ -2457,11 +2554,13 @@ window.getLeBoardClient = function(){
 
   window.leChatMinimize = function(){
     document.getElementById('leChatWindow').style.display = 'none';
+    leChatOnHidden();
     leChatUntrackPresence();
   };
   window.leChatClose = function(){
     document.getElementById('leChatWindow').style.display = 'none';
     leChatOpen = false;
+    leChatOnHidden();
     leChatUntrackPresence();
   };
 
@@ -2751,6 +2850,7 @@ window.getLeBoardClient = function(){
     if (all.length > LE_WHO_MAX) html += '<span class="le-who">외 ' + (all.length - LE_WHO_MAX) + '명 접속 중</span>';
     w.innerHTML = html;
     w.style.display = 'flex';
+    leUnreadUI();
   }
   window._leTopWhoRender = leTopWhoRender;
   // 상단 접속자 클릭 → 채팅창을 열고 그 사람과의 1:1 대화방으로 이동
@@ -2760,9 +2860,15 @@ window.getLeBoardClient = function(){
     const name = el.getAttribute('data-name');
     if (name) window.leTopWhoOpenDm(name);
   });
+  // 내 칸의 숫자를 누르면 가장 먼저 안 읽은 글부터 열기
+  document.addEventListener('click', function(e){
+    if (!(e.target && e.target.closest && e.target.closest('#leTopWho .le-who.me.has-n'))) return;
+    const win = document.getElementById('leChatWindow');
+    if (win && win.style.display !== 'flex') window.leChatToggle(); else leChatOpenUnread();
+  });
   window.leTopWhoOpenDm = function(name){
     const win = document.getElementById('leChatWindow');
-    if (win && (win.style.display === 'none' || win.style.display === '')) window.leChatToggle();
+    if (win && (win.style.display === 'none' || win.style.display === '')) window.leChatToggle(true);
     let tries = 0;
     const go = function(){
       const body = document.getElementById('leChatBody');
@@ -3350,6 +3456,7 @@ window.getLeBoardClient = function(){
       const counts = {};
       leChatMsgCache.forEach(function(m){
         if (leChatNorm(m.sender) === me) return;           // 내가 보낸 건 제외
+        if (leChatSeen.has(leChatMsgId(m))) return;        // 이미 본 글 제외
         const key = leChatConvKeyOf(m);
         const rs = leChatReadState[key];
         const lastRead = rs && rs[leChatNickname];
@@ -3364,21 +3471,18 @@ window.getLeBoardClient = function(){
       const unreadKeys = {};
       Object.keys(leChatReadState).forEach(function(k){ const r = leChatReadState[k]; if (r && r[leChatNickname]) unreadKeys[k] = 1; });
       Object.keys(counts).forEach(function(k){ unreadKeys[k] = 1; });
+      let seeCount = 0;
       Object.keys(unreadKeys).forEach(function(key){
-        const viewing = (leChatViewMode === 'thread' && leChatActiveConv === key);
+        const viewing = (leChatViewMode === 'thread' && leChatActiveConv === key && leChatIsWatching());
+        if (viewing) seeCount = counts[key] || 0;
         const n = viewing ? 0 : (counts[key] || 0);
         if (n > 0) map[key] = n; else delete map[key];
       });
       leChatSaveConvUnreadMap(map);
       leChatRenderConvList();
       const total = Object.keys(map).reduce(function(a, k){ return a + (map[k] || 0); }, 0);
-      const win = document.getElementById('leChatWindow');
-      const badge = document.getElementById('leChatUnreadBadge');
-      if (win && badge && win.style.display !== 'flex') {   // 채팅창이 닫혀 있으면 우측 하단 버튼에 숫자 표시
-        leChatUnreadCount = total;
-        if (total > 0) { badge.style.display = 'block'; badge.innerText = total; leChatStartBlink(); }
-        else { badge.style.display = 'none'; badge.innerText = '0'; }
-      }
+      if (total > 0 && !leChatIsWatching()) leChatStartBlink();
+      if (seeCount > 0) leChatSeeThread(seeCount);
     } catch(e) { console.warn('[leChat] 안읽음 계산 실패', e); }
   }
 
@@ -3412,8 +3516,10 @@ window.getLeBoardClient = function(){
         leChatSubscribe();
         Promise.all([histP, leChatLoadReadState()]).then(function(){
           leChatSubscribeReadState();
+          leChatDataReady = true;
           leChatRecomputeUnread(); // 접속 안 한 동안 온 메시지도 서버 기준으로 안읽음 숫자 계산
-          if (leChatViewMode === 'thread' && leChatActiveConv !== null) leChatRenderThread(leChatActiveConv);
+          if (leChatPendingAuto && leChatIsWatching()) { leChatPendingAuto = false; leChatOpenUnread(); }
+          else leChatSeeThread();
         });
       });
     });
@@ -3790,17 +3896,17 @@ window.getLeBoardClient = function(){
     document.getElementById('leChatThreadTitle').textContent = leChatActiveConv === '' ? '전체' : leChatActiveConv;
     const input = document.getElementById('leChatInput');
     if (input) input.placeholder = leChatActiveConv === '' ? '메시지 입력...' : ('🔒 ' + leChatActiveConv + '님에게만 보이는 채팅…');
-    // 이 대화방의 안읽음 카운트 초기화
-    const unreadMap = leChatConvUnreadMap();
-    if (unreadMap[leChatActiveConv]) { delete unreadMap[leChatActiveConv]; leChatSaveConvUnreadMap(unreadMap); }
+    leChatAnchor = null;
+    const mbox = document.getElementById('leChatMessages');
+    if (mbox) delete mbox.dataset.leConv;
     leChatCancelReply();
     leChatCancelEdit();
-    leChatRenderThread(leChatActiveConv);
+    leChatSeeThread();
     leChatUpdatePinBanner();
-    leChatMarkRead(leChatActiveConv);
   };
 
   window.leChatBackToList = function(){
+    leChatAnchor = null;
     leChatViewMode = 'list';
     leChatActiveConv = null;
     document.getElementById('leChatThreadScreen').style.display = 'none';
@@ -3812,7 +3918,11 @@ window.getLeBoardClient = function(){
   function leChatRenderThread(convKey){
     const box = document.getElementById('leChatMessages');
     if (!box) return;
+    const sameRoom = box.dataset.leConv === String(convKey);
+    const prevTop = box.scrollTop;
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
     box.innerHTML = '';
+    box.dataset.leConv = convKey;
     // 카카오톡식 날짜 구분선 / 연속 메시지 묶음 추적값 초기화 (방을 새로 그릴 때마다)
     box.dataset.leLastDate = '';
     box.dataset.leLastSender = '';
@@ -3825,8 +3935,24 @@ window.getLeBoardClient = function(){
     if (typeof leChatUpdateSelectBar === 'function') leChatUpdateSelectBar();
     leChatMsgCache
       .filter(function(msg){ return leChatConvKeyOf(msg) === convKey; })
-      .forEach(function(msg){ leChatRenderMessage(msg, false); });
-    box.scrollTop = box.scrollHeight;
+      .forEach(function(msg){
+        if (leChatAnchor && leChatAnchor.key === convKey && leChatMsgId(msg) === leChatAnchor.id) {
+          const line = document.createElement('div');
+          line.className = 'le-unread-line';
+          line.style.cssText = 'margin:10px 0;padding:5px;text-align:center;font-size:11.5px;font-weight:800;color:#b91c1c;background:#fee2e2;border-radius:8px;';
+          line.textContent = '▼ 여기부터 안 읽은 메시지 ' + leChatAnchor.n + '개';
+          box.appendChild(line);
+          leChatLastMsgRowEl = null; // 이름이 다시 보이도록 묶음 끊기
+        }
+        leChatRenderMessage(msg, false);
+      });
+    if (leChatAnchor && leChatAnchor.jump && box.clientHeight > 0 && box.querySelector('.le-unread-line')) {
+      leChatAnchor.jump = false;
+      leChatFollowUntil = Date.now() + 3000;
+      leChatScrollToUnread();
+    }
+    else if (sameRoom && !atBottom) box.scrollTop = prevTop;
+    else box.scrollTop = box.scrollHeight;
   }
 
   // ── 읽음 표시: chat_read_state 테이블에 내 마지막 읽음 시각을 기록하고, 실시간으로 다른 사람의 읽음 시각을 받아온다 ──
@@ -3889,14 +4015,17 @@ window.getLeBoardClient = function(){
           leChatNorm(payload.new.sender) === leChatNorm(leChatNickname)
         );
         const inThisThread = leChatViewMode === 'thread' && leChatActiveConv === convKey;
+        const watching = leChatIsWatching();
         if (inThisThread) {
-          leChatRenderMessage(payload.new, true);
           const box = document.getElementById('leChatMessages');
-          box.scrollTop = box.scrollHeight;
+          const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+          leChatRenderMessage(payload.new, true);
+          if (isMine || nearBottom) box.scrollTop = box.scrollHeight;
           leChatUpdatePinBanner();
-          if (!isMine) leChatMarkRead(convKey); // 지금 보고 있는 방에 새 메시지가 오면 즉시 읽음 처리
-        } else if (!isMine) {
-          // 지금 보고 있지 않은 대화방에 새 메시지가 온 경우: 그 방의 안읽음 카운트를 올린다
+          if (!isMine && watching) { leChatSeen.add(leChatMsgId(payload.new)); leChatMarkRead(convKey); } // 실제로 보고 있을 때만 읽음 처리
+        }
+        if (!isMine && !(inThisThread && watching)) {
+          // 안 보고 있는 방(채팅창 닫힘 포함)에 새 메시지가 온 경우: 안읽음 카운트를 올린다
           const unreadMap = leChatConvUnreadMap();
           unreadMap[convKey] = (unreadMap[convKey] || 0) + 1;
           leChatSaveConvUnreadMap(unreadMap);
@@ -3911,12 +4040,6 @@ window.getLeBoardClient = function(){
           if (!(windowOpen && tabVisible)) {
             // 채팅창이 닫혀있거나 최소화된 상태, 또는 이 탭이 비활성화 상태면 버튼이 깜빡임
             leChatStartBlink();
-          }
-          if (win.style.display === 'none') {
-            leChatUnreadCount++;
-            const badge = document.getElementById('leChatUnreadBadge');
-            badge.style.display = 'block';
-            badge.innerText = leChatUnreadCount;
           }
         }
       })
