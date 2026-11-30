@@ -8442,6 +8442,10 @@ window.getLeBoardClient = function(){
                 <div class="quote-label">계좌번호</div>
                 <input class="quote-inp" id="q_sup_bank" placeholder="은행 / 계좌번호" autocomplete="off" oninput="onBankInput(this)" onfocus="onBankInput(this)" onblur="setTimeout(hideAutocomplete,150)">
               </div>
+              <div>
+                <div class="quote-label">예금주</div>
+                <input class="quote-inp" id="q_sup_holder" placeholder="예금주 (비우면 상호로 표시)" autocomplete="off">
+              </div>
             </div>
 
             <!-- 로고/도장 업로드 -->
@@ -8794,6 +8798,10 @@ window.getLeBoardClient = function(){
                 <div class="quote-label">계좌번호</div>
                 <input class="quote-inp" id="o_sup_bank" placeholder="은행 / 계좌번호" autocomplete="off" oninput="onBankInput(this)" onfocus="onBankInput(this)" onblur="setTimeout(hideAutocomplete,150)">
               </div>
+              <div>
+                <div class="quote-label">예금주</div>
+                <input class="quote-inp" id="o_sup_holder" placeholder="예금주 (비우면 상호로 표시)" autocomplete="off">
+              </div>
             </div>
 
             <!-- 로고/도장 업로드 -->
@@ -9028,6 +9036,10 @@ window.getLeBoardClient = function(){
               <div class="quote-label">계좌번호</div>
               <input class="quote-inp" id="s_bank" placeholder="은행명 000-00-000000" autocomplete="off" oninput="onBankInput(this)" onfocus="onBankInput(this)" onblur="setTimeout(hideAutocomplete,150)">
             </div>
+              <div>
+                <div class="quote-label">예금주</div>
+                <input class="quote-inp" id="s_holder" placeholder="예금주 (비우면 상호로 표시)" autocomplete="off">
+              </div>
           </div>
         </div>
 
@@ -26057,9 +26069,9 @@ async function importOrderRecipientFromDoc(input) {
 const K_SUP_LIST = 'QUOTE_SUPPLIER_LIST_V3';
 // 문서 종류별로 공급자 입력칸 id가 다름 (거래명세표는 연락처/이메일 대신 업태·업종을 입력받음)
 const SUP_FIELD_MAP = {
-  q: { name:'q_sup_name', ceo:'q_sup_ceo', reg:'q_sup_reg', tel:'q_sup_tel', addr:'q_sup_addr', email:'q_sup_email', bank:'q_sup_bank' },
-  o: { name:'o_sup_name', ceo:'o_sup_ceo', reg:'o_sup_reg', tel:'o_sup_tel', addr:'o_sup_addr', email:'o_sup_email', bank:'o_sup_bank' },
-  s: { name:'s_my_name', ceo:'s_my_ceo', reg:'s_my_reg', biz:'s_my_biz', addr:'s_my_addr', bank:'s_bank' }
+  q: { name:'q_sup_name', ceo:'q_sup_ceo', reg:'q_sup_reg', tel:'q_sup_tel', addr:'q_sup_addr', email:'q_sup_email', bank:'q_sup_bank', holder:'q_sup_holder' },
+  o: { name:'o_sup_name', ceo:'o_sup_ceo', reg:'o_sup_reg', tel:'o_sup_tel', addr:'o_sup_addr', email:'o_sup_email', bank:'o_sup_bank', holder:'o_sup_holder' },
+  s: { name:'s_my_name', ceo:'s_my_ceo', reg:'s_my_reg', biz:'s_my_biz', addr:'s_my_addr', bank:'s_bank', holder:'s_holder' }
 };
 
 function loadSupplierList() {
@@ -28340,7 +28352,7 @@ function buildClassicDocHTML(type) {
     title = '발&nbsp;&nbsp;주&nbsp;&nbsp;서'; verb = '발주';
     numVal = gv('o_num'); dateVal = gv('o_date'); toNameVal = gv('o_to_name');
     toClient = { tel: gv('o_to_tel'), email: gv('o_to_email'), addr: gv('o_to_addr'), memo: gv('o_to_memo'), reg: gv('o_to_reg'), bank: gv('o_to_bank') };
-    sup = { reg: gv('o_sup_reg'), name: gv('o_sup_name'), ceo: gv('o_sup_ceo'), addr: gv('o_sup_addr'), biz: gv('o_sup_biz'), item: gv('o_sup_item'), tel: gv('o_sup_tel'), bank: gv('o_sup_bank') };
+    sup = { reg: gv('o_sup_reg'), name: gv('o_sup_name'), ceo: gv('o_sup_ceo'), addr: gv('o_sup_addr'), biz: gv('o_sup_biz'), item: gv('o_sup_item'), tel: gv('o_sup_tel'), bank: gv('o_sup_bank'), holder: gv('o_sup_holder') };
     rows = orderRows; vatChk = document.getElementById('o_vat_chk').checked; noteVal = gv('o_note');
   } else if (type === 'statement') {
     title = '거&nbsp;래&nbsp;명&nbsp;세&nbsp;표'; verb = '거래';
@@ -28349,13 +28361,13 @@ function buildClassicDocHTML(type) {
     toClient = { tel: '', email: '', addr: gv('s_cli_addr'), memo: '',
       reg: gv('s_cli_reg'), ceo: gv('s_cli_ceo'), biz: (bizPartsCli[0] || '').trim(), item: (bizPartsCli[1] || '').trim() };
     const bizParts = (gv('s_my_biz') || '').split('/');
-    sup = { reg: gv('s_my_reg'), name: gv('s_my_name'), ceo: gv('s_my_ceo'), addr: gv('s_my_addr'), biz: (bizParts[0] || '').trim(), item: (bizParts[1] || '').trim(), tel: gv('s_tel'), bank: gv('s_bank') };
+    sup = { reg: gv('s_my_reg'), name: gv('s_my_name'), ceo: gv('s_my_ceo'), addr: gv('s_my_addr'), biz: (bizParts[0] || '').trim(), item: (bizParts[1] || '').trim(), tel: gv('s_tel'), bank: gv('s_bank'), holder: gv('s_holder') };
     rows = statementRows; vatChk = true; noteVal = '';
   } else {
     title = '견&nbsp;&nbsp;적&nbsp;&nbsp;서'; verb = '견적';
     numVal = gv('q_num'); dateVal = gv('q_date'); toNameVal = gv('q_to_name');
     toClient = { tel: gv('q_to_tel'), email: gv('q_to_email'), addr: gv('q_to_addr'), memo: gv('q_to_memo'), reg: gv('q_to_reg'), bank: gv('q_to_bank') };
-    sup = { reg: gv('q_sup_reg'), name: gv('q_sup_name'), ceo: gv('q_sup_ceo'), addr: gv('q_sup_addr'), biz: gv('q_sup_biz'), item: gv('q_sup_item'), tel: gv('q_sup_tel'), bank: gv('q_sup_bank') };
+    sup = { reg: gv('q_sup_reg'), name: gv('q_sup_name'), ceo: gv('q_sup_ceo'), addr: gv('q_sup_addr'), biz: gv('q_sup_biz'), item: gv('q_sup_item'), tel: gv('q_sup_tel'), bank: gv('q_sup_bank'), holder: gv('q_sup_holder') };
     rows = quoteRows; vatChk = document.getElementById('q_vat_chk').checked; noteVal = gv('q_note');
   }
 
@@ -28553,7 +28565,7 @@ function buildClassicDocHTML(type) {
       + '</tr></tfoot>'
     + '</table>'
     + '<div style="border:1px solid #333;border-top:none;padding:8px 10px;font-size:11px;min-height:40px;white-space:pre-line">특기사항　·　' + esc(noteVal) + '</div>'
-    + (sup.bank ? ('<div style="font-size:12px;font-weight:700;margin-top:8px;padding:6px 10px;border:1px solid #333;background:#f8fafc">입금계좌 　·　 ' + esc(sup.bank) + (sup.name ? ' 　（예금주 : ' + esc(sup.name) + '）' : '') + '</div>') : '')
+    + (sup.bank ? ('<div style="font-size:12px;font-weight:700;margin-top:8px;padding:6px 10px;border:1px solid #333;background:#f8fafc">입금계좌 　·　 ' + esc(sup.bank) + ((sup.holder || sup.name) ? ' 　（예금주 : ' + esc(sup.holder || sup.name) + '）' : '') + '</div>') : '')
     + statementSummary
     + quoteDepositSummary
     + '</div>';
