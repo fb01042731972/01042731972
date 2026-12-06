@@ -1557,6 +1557,12 @@
       <div id="leChatInputBar" style="position:relative;display:flex;gap:6px;padding:8px;border-top:1px solid #e2e8f0;flex-shrink:0;">
       <div id="leChatEmojiPicker" style="display:none;flex-direction:column;position:absolute;bottom:100%;left:0;right:0;margin-bottom:6px;max-height:220px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 4px 14px rgba(20,30,40,.12);z-index:5;overflow:hidden;"></div>
 
+      <!-- 📢 호출 문구: 여기에 적고 메시지를 보내면 받는 사람 PC가 이 문구를 소리내어 읽음 -->
+      <div id="leChatCallRow" style="display:none;position:absolute;bottom:100%;left:0;right:0;margin-bottom:6px;background:#fff8ed;border:1px solid #fcd9a6;border-radius:10px;box-shadow:0 4px 16px rgba(20,30,40,.12);padding:8px 10px;z-index:6;">
+        <div style="font-size:11px;color:#92400e;font-weight:700;margin-bottom:5px;">📢 호출 문구 — 이 메시지를 받는 사람의 PC가 아래 문구를 소리내어 읽습니다</div>
+        <div style="display:flex;gap:6px;"><input id="leChatCallInput" type="text" maxlength="40" placeholder="예: 빨리 읽어라 / 지금 확인해 주세요" oninput="leChatCallMark()" onkeydown="if(event.key==='Enter'){event.preventDefault();leChatSend();}" style="flex:1;min-width:0;border:1px solid #fcd9a6;border-radius:6px;padding:7px 9px;font-size:12.5px;background:#fff;">
+        <button onclick="leChatCallClear()" style="background:#fff;color:#92400e;border:1px solid #fcd9a6;border-radius:6px;padding:0 10px;font-size:12px;font-weight:700;cursor:pointer;">지우기</button></div>
+      </div>
       <!-- '+' 눌렀을 때 뜨는 팝업 메뉴 -->
       <div id="leChatPlusMenu" style="display:none;position:absolute;bottom:100%;left:0;margin-bottom:6px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;box-shadow:0 4px 16px rgba(20,30,40,.12);min-width:168px;overflow:hidden;z-index:6;">
         <button onclick="leChatToggleCaptureSubMenu(event)" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;background:#fff;border:none;border-bottom:1px solid #f1f5f9;cursor:pointer;text-align:left;font-size:12.5px;color:#334155;font-weight:600;">
@@ -1614,6 +1620,7 @@
         <option value="custom" id="leChatTimerCustomOpt">✏️ 직접 입력</option>
       </select>
       <button id="leChatEmojiBtn" onclick="leChatToggleEmojiPicker(event)" title="이모티콘" style="background:#f1f5f9;color:#51667E;border:1px solid #cbd5e1;border-radius:6px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;line-height:1;">😊</button>
+      <button id="leChatCallBtn" onclick="leChatCallToggle(event)" title="호출 문구 (받는 사람 PC가 소리내어 읽음)" style="background:#f1f5f9;color:#51667E;border:1px solid #cbd5e1;border-radius:6px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;line-height:1;">📢</button>
       <input id="leChatInput" type="text" placeholder="메시지 입력... (😊 눌러 이모티콘 추가)" style="flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:7px 9px;font-size:12.5px;min-width:0;" onkeydown="if(event.key==='Enter') leChatSend()">
       <button onclick="leChatSend()" style="background:#51667E;color:#fff;border:none;border-radius:6px;padding:0 12px;font-size:12.5px;font-weight:700;cursor:pointer;flex-shrink:0;">전송</button>
       </div>
@@ -2604,24 +2611,25 @@ window.getLeBoardClient = function(){
   if (document.readyState === 'complete' || document.readyState === 'interactive') leChatApplyBg();
 
 
-  function leChatPlaySound(){
+  function leChatPlaySound(senderName, callText){
     const data = leChatSoundData();
     if (data) {
       try {
         const audio = new Audio(data);
         audio.volume = 1.0;
         audio.play().catch(function(){ /* 브라우저 자동재생 정책으로 막힐 수 있음 - 무시 */ });
+        if (callText) leChatSpeakText(callText, 900);
       } catch(e){}
       return;
     }
-    leChatPlayDefaultSound();
+    leChatPlayDefaultSound(senderName, callText);
   }
 
   // 기본 알림음: 띵동(도어벨 2음) + 음성 "메시지 왔습니다"
-  function leChatPlayDefaultSound(){
+  function leChatPlayDefaultSound(senderName, callText){
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) { leChatSpeakDefault(); return; }
+      if (!Ctx) { leChatSpeakDefault(senderName, callText); return; }
       const ctx = new Ctx();
       const now = ctx.currentTime;
       function tone(freq, start, dur){
@@ -2641,15 +2649,27 @@ window.getLeBoardClient = function(){
       tone(783.99, 0.28, 0.55); // 동 (G5)
       if (ctx.close) { setTimeout(function(){ try{ ctx.close(); }catch(e){} }, 1500); }
     } catch(e){}
-    leChatSpeakDefault();
+    leChatSpeakDefault(senderName, callText);
   }
 
-  function leChatSpeakDefault(){
+  function leChatSpeakText(txt, delay){
+    try {
+      if (!window.speechSynthesis || !txt) return;
+      setTimeout(function(){
+        const u = new SpeechSynthesisUtterance(String(txt).slice(0, 60));
+        u.lang = 'ko-KR'; u.rate = 1.0; u.pitch = 1.0;
+        window.speechSynthesis.speak(u);
+      }, delay || 0);
+    } catch(e){}
+  }
+
+  function leChatSpeakDefault(senderName, callText){
+    if (callText) { leChatSpeakText(callText, 650); return; }
     try {
       if (!window.speechSynthesis) return;
       // 도어벨 소리가 끝난 뒤 음성이 나오도록 약간의 지연
       setTimeout(function(){
-        const u = new SpeechSynthesisUtterance('메시지 왔습니다');
+        const u = new SpeechSynthesisUtterance(String(senderName||'').trim() ? String(senderName).trim().slice(0,20) + '님이 글을 남겼습니다' : '메시지 왔습니다');
         u.lang = 'ko-KR';
         u.rate = 1.0;
         u.pitch = 1.0;
@@ -4140,7 +4160,7 @@ window.getLeBoardClient = function(){
         const win = document.getElementById('leChatWindow');
         if (!isMine) {
           // 받을 때만 알림음 (내가 보낸 메시지에는 재생 안 함). 보낸 사람이 알림음을 지정해뒀으면 그 소리를 재생.
-          if (leChatSoundEnabled()) leChatPlayNotifySoundFor(payload.new.sender);
+          if (leChatSoundEnabled()) leChatPlayNotifySoundFor(payload.new.sender, payload.new.call_text);
           const windowOpen = win.style.display === 'flex';
           const tabVisible = !document.hidden;
           if (!(windowOpen && tabVisible)) {
@@ -4868,6 +4888,25 @@ window.getLeBoardClient = function(){
     }
   };
 
+  window.leChatCallToggle = function(ev){
+    if (ev) ev.stopPropagation();
+    const r = document.getElementById('leChatCallRow'); if (!r) return;
+    const show = r.style.display === 'none';
+    r.style.display = show ? 'block' : 'none';
+    if (show) { const i = document.getElementById('leChatCallInput'); if (i) i.focus(); }
+  };
+  window.leChatCallMark = function(){
+    const i = document.getElementById('leChatCallInput'), b = document.getElementById('leChatCallBtn');
+    if (!b) return;
+    const on = !!(i && i.value.trim());
+    b.style.background = on ? '#ff9d2e' : '#f1f5f9';
+    b.style.color = on ? '#1c1000' : '#51667E';
+  };
+  window.leChatCallClear = function(){
+    const i = document.getElementById('leChatCallInput'); if (i) { i.value = ''; i.focus(); }
+    leChatCallMark();
+  };
+
   window.leChatSend = async function(){
     const input = document.getElementById('leChatInput');
     const text = input.value.trim();
@@ -4883,8 +4922,18 @@ window.getLeBoardClient = function(){
       leChatMarkPendingOwnMessage(leChatNickname, receiver, text, '');
       const payload = Object.assign({ sender: leChatNickname, content: text, receiver: receiver }, leChatExpiresExtra());
       if (leChatReplyTarget) payload.reply_to = leChatReplyTarget.id;
-      const { data: inserted, error } = await supaClient.from('chat_messages').insert(payload).select('*').single();
+      const callEl = document.getElementById('leChatCallInput');
+      const callTxt = callEl ? callEl.value.trim().slice(0, 40) : '';
+      if (callTxt) payload.call_text = callTxt;
+      let { data: inserted, error } = await supaClient.from('chat_messages').insert(payload).select('*').single();
+      if (error && callTxt && /call_text/.test(error.message || '')) {
+        delete payload.call_text;
+        const r2 = await supaClient.from('chat_messages').insert(payload).select('*').single();
+        inserted = r2.data; error = r2.error;
+        if (!error) alert('호출 문구는 아직 사용할 수 없어 메시지만 보냈습니다.\nSupabase SQL Editor에서 다음을 실행해 주세요:\nalter table public.chat_messages add column if not exists call_text text;');
+      }
       if (error) throw error;
+      if (callEl && callTxt) { callEl.value = ''; leChatCallMark(); }
       // Supabase Realtime가 꺼져 있어도 내가 보낸 메시지가 즉시 보이도록 낙관적 반영
       if (inserted && !leChatMsgCache.some(function(m){ return inserted.id != null && m.id != null && String(m.id) === String(inserted.id); })) {
         leChatMsgCache.push(inserted);
@@ -6585,17 +6634,18 @@ window.getLeBoardClient = function(){
   }
 
   // 메시지를 보낸 사람이 지정한 알림음이 있으면 그 소리를, 없으면 내(받는 사람)가 설정한 기본 알림음을 재생
-  function leChatPlayNotifySoundFor(senderNickname){
+  function leChatPlayNotifySoundFor(senderNickname, callText){
     const url = leChatNotifySoundCache[senderNickname];
     if (url) {
       try {
         const audio = new Audio(url);
         audio.volume = 1.0;
         audio.play().catch(function(){ /* 자동재생 정책으로 막힐 수 있음 - 무시 */ });
+        if (callText) leChatSpeakText(callText, 900);
         return;
       } catch(e){ /* 재생 실패 시 기본 알림음으로 대체 */ }
     }
-    leChatPlaySound();
+    leChatPlaySound(senderNickname, callText);
   }
 
   // 메시지/접속자 목록에서 쓰는 작은 원형 아바타 HTML (사진 없으면 빈 문자열)
@@ -40727,7 +40777,9 @@ function openExcelViewer(){
  function kt(t){return new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}
  /* 소리: 브라우저 정책상 사용자가 화면을 한 번이라도 클릭/입력해야 재생됩니다(로그인 시 이미 충족). */
  function unlock(){try{var C=window.AudioContext||window.webkitAudioContext;if(!C)return;var was=ctx&&ctx.state=='running';if(!ctx)ctx=new C();if(ctx.state=='suspended')ctx.resume().then(function(){if(alarmT&&!was){beep();speak()}})}catch(e){}}
- function speak(){try{if(!('speechSynthesis' in window))return;var u=new SpeechSynthesisUtterance('누가 글을 남겼습니다');u.lang='ko-KR';speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
+ var SPK='누가 글을 남겼습니다';
+ function spkText(l){var n=[];l.forEach(function(x){var v=String(x.name||'').trim().slice(0,20);if(v&&v!=='방문자'&&n.indexOf(v)<0)n.push(v)});if(!n.length)return '누가 글을 남겼습니다';var more=l.length-n.length;return n.slice(0,2).join('님, ')+'님'+(n.length>2||more>0?' 외 '+Math.max(l.length-Math.min(n.length,2),1)+'명':'')+'이 글을 남겼습니다'}
+ function speak(){try{if(!('speechSynthesis' in window))return;var u=new SpeechSynthesisUtterance(SPK);u.lang='ko-KR';speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
  ['click','keydown','touchstart'].forEach(function(ev){document.addEventListener(ev,unlock,{passive:true})});
  function beep(){unlock();if(!ctx)return;$('iqs_snd').style.display=ctx.state=='running'?'none':'inline';
   [[880,0],[660,.22],[880,.44]].forEach(function(p){var o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+p[1];o.type='square';o.frequency.value=p[0];
@@ -40766,6 +40818,7 @@ function openExcelViewer(){
   var r=await R('inq_staff_list');
   if(r.error){ok=false;$('iqs_w').style.display='inline';why=/forbidden/.test(r.error.message||'')?'badkey':'sql';return}
   ok=true;$('iqs_w').style.display='none';SES=r.data||[];var l=un();paint();
+  if(l.length)SPK=spkText(l);
   if(l.length)alarmOn('🔔 누가 글을 남겼습니다! — '+l.map(function(s){return s.name}).slice(0,3).join(', ')+(l.length>3?' 외 '+(l.length-3)+'명':''));else alarmOff();
   if(panel&&cur)await thread()}finally{busy=false}}
  setInterval(tick,3000);setTimeout(tick,1500);
