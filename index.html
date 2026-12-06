@@ -40707,7 +40707,7 @@ function openExcelViewer(){
 #iqs_tb button,#iqs_rp button{border:1px solid #cbd5e1;background:#fff;border-radius:5px;padding:6px 10px;font-weight:700;cursor:pointer}
 #iqs_rp{display:flex;gap:6px;padding:7px;border-top:1px solid #e2e8f0}#iqs_rp input{flex:1;min-width:0;padding:7px;border:1px solid #cbd5e1;border-radius:5px;font:inherit}
 </style>
-<button id="iqs_btn" onclick="iqsOpen()">📨 외부문의<b id="iqs_n" style="display:none">0</b></button>
+<button id="iqs_btn" onclick="iqsOpen()">📨 외부문의<span id="iqs_w" style="display:none"> ⚠️</span><b id="iqs_n" style="display:none">0</b></button>
 <div id="iqs_ban"><span id="iqs_bt">🔔 외부 문의가 도착했습니다</span><button onclick="iqsConfirm()">확인</button><span id="iqs_snd" style="font-size:12px;font-weight:600;display:none">🔇 소리가 안 나면 화면을 한 번 클릭하세요</span></div>
 <div id="iqs_pn"><div class="h"><span>📨 외부 문의 채팅 (진행현황 페이지 방문자)</span><button onclick="iqsClose()">✕</button></div>
 <div class="bd"><div id="iqs_ls"></div><div id="iqs_th"><div style="background:#fff8ed;color:#92400e;font-size:11px;padding:4px 8px;border-bottom:1px solid #fde4c0">⚠️ 방문자는 글만 보낼 수 있고, 링크는 클릭되지 않습니다. 필요하면 「복사」 후 직접 붙여넣어 확인하세요.</div><div id="iqs_tb"><span id="iqs_who" class="s" style="color:#64748b">왼쪽에서 대화를 선택하세요</span><span id="iqs_act"></span></div><div id="iqs_lg"></div>
@@ -40715,7 +40715,7 @@ function openExcelViewer(){
 <script>
 (function(){
  if(window.__iqsLoaded)return;window.__iqsLoaded=true;
- var SES=[],cur=null,ok=false,busy=false,ctx=null,alarmT=null,titleT=null,title0=document.title,panel=false,MSG={};
+ var SES=[],cur=null,ok=false,busy=false,ctx=null,alarmT=null,titleT=null,title0=document.title,panel=false,MSG={},why='client',WHY={client:'서버 연결을 준비하지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.',nosess:'게시판·일정 서버에 로그인되어 있지 않아 외부 문의를 받을 수 없습니다.\n\n견적서를 로그아웃한 뒤 다시 로그인하고, 두 번째로 나오는 「게시판·일정」 인증 코드 입력까지 완료해 주세요.',notadmin:'이 계정은 게시판·일정 서버의 관리자 권한이 없습니다.',sql:'문의 채팅 DB가 아직 준비되지 않았습니다.\n진행현황 프로젝트(yzgmqbnrsylxrwokrjii)의 SQL Editor에서 supabase_inquiry.sql 을 실행해 주세요.'};
  function $(i){return document.getElementById(i)}
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
  function B(){try{return window.getLeBoardClient&&window.getLeBoardClient()}catch(e){return null}}
@@ -40732,7 +40732,7 @@ function openExcelViewer(){
  function un(){return SES.filter(function(s){return !s.kicked&&s.last_visitor_msg_id>s.ack_msg_id})}
  async function ack(list){var b=B();for(var i=0;i<list.length;i++){var s=list[i];await b.from('inq_sessions').update({ack_msg_id:s.last_visitor_msg_id}).eq('id',s.id);s.ack_msg_id=s.last_visitor_msg_id}}
  window.iqsConfirm=async function(){var l=un();alarmOff();await ack(l);paint();if(l.length){iqsOpen();if(!cur)pick(l[0].id)}};
- window.iqsOpen=function(){panel=true;$('iqs_pn').style.display='flex';$('iqs_btn').style.display='none';paint()};
+ window.iqsOpen=function(){if(!ok){alert(WHY[why]||'연결을 확인하는 중입니다. 잠시 후 다시 눌러 주세요.');tick();return}panel=true;$('iqs_pn').style.display='flex';$('iqs_btn').style.display='none';paint()};
  window.iqsClose=function(){panel=false;$('iqs_pn').style.display='none';if(ok)$('iqs_btn').style.display='block'};
  function paint(){var n=un().length,nb=$('iqs_n');nb.style.display=n?'inline':'none';nb.textContent=n;
   $('iqs_ls').innerHTML=SES.map(function(s){var u=!s.kicked&&s.last_visitor_msg_id>s.ack_msg_id;
@@ -40753,10 +40753,11 @@ function openExcelViewer(){
   if(!confirm('"'+s.name+'" ('+(s.ip||'IP 불명')+') 을(를) 강제 추방할까요?\n대화가 즉시 종료되고, 같은 IP는 문의 채팅을 다시 쓸 수 없습니다.\n(같은 공유기/회사 망의 다른 사람도 함께 막힐 수 있습니다. 해제는 이 화면에서 가능)'))return;
   var r=await B().rpc('inq_kick',{p_session:cur,p_ban_ip:true});if(r.error){alert('추방 실패: '+r.error.message);return}await tick()};
  window.iqsUnban=async function(){if(!confirm('추방을 해제할까요?'))return;var r=await B().rpc('inq_unban',{p_session:cur});if(r.error){alert('해제 실패: '+r.error.message);return}await tick()};
- async function tick(){var b=B();if(!b||busy)return;busy=true;try{
-  if(!ok){var g=await b.auth.getSession();if(!g.data.session)return;var a=await b.rpc('is_admin');if(a.error||a.data!==true)return;ok=true;if(!panel)$('iqs_btn').style.display='block'}
+ function gate(){try{return sessionStorage.getItem('jinjoo_pw_ok')=='1'}catch(e){return false}}
+ async function tick(){if(!panel)$('iqs_btn').style.display=(ok||gate())?'block':'none';$('iqs_w').style.display=ok?'none':'inline';var b=B();if(!b){why='client';return}if(busy)return;busy=true;try{
+  if(!ok){var g=await b.auth.getSession();if(!g.data.session){why='nosess';return}var a=await b.rpc('is_admin');if(a.error||a.data!==true){why='notadmin';return}ok=true;$('iqs_w').style.display='none'}
   var r=await b.from('inq_sessions').select('*').order('last_msg_at',{ascending:false}).limit(100);
-  if(r.error){if(/inq_sessions/.test(r.error.message||''))ok=false;return}
+  if(r.error){ok=false;why='sql';$('iqs_w').style.display='inline';return}
   SES=r.data||[];var l=un();paint();
   if(l.length)alarmOn('🔔 외부 문의 도착! '+l.map(function(s){return s.name}).slice(0,3).join(', ')+(l.length>3?' 외 '+(l.length-3)+'명':''));else alarmOff();
   if(panel&&cur)await thread()}finally{busy=false}}
