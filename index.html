@@ -1082,6 +1082,7 @@
     var enteredHash = await sha256Hex(entered);
     if(enteredHash === savedHash){
       try{ sessionStorage.setItem('jinjoo_pw_ok','1'); }catch(e){}
+      try{ sha256Hex('inq:' + entered).then(function(h){ try{ localStorage.setItem('iq_key', h); }catch(e){} }); }catch(e){}
       gate.style.display = 'none';
     } else {
       err.style.display = 'block';
@@ -40715,9 +40716,13 @@ function openExcelViewer(){
 <script>
 (function(){
  if(window.__iqsLoaded)return;window.__iqsLoaded=true;
- var SES=[],cur=null,ok=false,busy=false,ctx=null,alarmT=null,titleT=null,title0=document.title,panel=false,MSG={},why='client',WHY={client:'서버 연결을 준비하지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.',nosess:'견적서 로그인 정보를 찾지 못했습니다.\n\n새로고침(Ctrl+F5) 후 다시 로그인해 주세요.',notadmin:'이 계정은 관리자 권한이 없습니다.',sql:'문의 채팅 DB가 아직 준비되지 않았습니다.\n견적서 채팅 프로젝트(qabrelgdencnuicsxsnk)의 SQL Editor에서 supabase_inquiry.sql 을 실행해 주세요.'};
+ var SES=[],cur=null,ok=false,busy=false,ctx=null,alarmT=null,titleT=null,title0=document.title,panel=false,MSG={},why='client',WHY={client:'서버 연결을 준비하지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.',sql:'문의 채팅 DB가 아직 준비되지 않았습니다.\n견적서 채팅 프로젝트(qabrelgdencnuicsxsnk)의 SQL Editor에서 supabase_inquiry.sql 을 실행하고, 마지막의 「직원 비밀번호 등록」 한 줄도 실행해 주세요.',badkey:'입구 비밀번호가 서버에 등록된 것과 다릅니다.\nSQL Editor에서 select inq_set_staff_password(\'견적서 입구 비밀번호\'); 를 실행했는지 확인해 주세요.'};
  function $(i){return document.getElementById(i)}
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+ function KEY(){try{return localStorage.getItem('iq_key')||''}catch(e){return ''}}
+ async function h256(s){var d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return Array.from(new Uint8Array(d)).map(function(n){return n.toString(16).padStart(2,'0')}).join('')}
+ async function askKey(){var pw=prompt('외부 문의 알림 연결\n견적서 입구 비밀번호를 한 번만 입력해 주세요. (이 PC에 저장됩니다)');if(!pw)return false;try{localStorage.setItem('iq_key',await h256('inq:'+pw))}catch(e){}ok=false;return true}
+ function R(n,a){a=a||{};a.p_key=KEY();return B().rpc(n,a)}
  function B(){try{return window.getLeMainClient&&window.getLeMainClient()}catch(e){return null}}
  function kt(t){return new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}
  /* 소리: 브라우저 정책상 사용자가 화면을 한 번이라도 클릭/입력해야 재생됩니다(로그인 시 이미 충족). */
@@ -40731,15 +40736,15 @@ function openExcelViewer(){
   if(alarmT)return;var n=0;beep();speak();alarmT=setInterval(function(){n++;beep();if(n%3==0)speak()},1500);var f=0;titleT=setInterval(function(){document.title=(f++%2)?title0:'🔔 누가 글을 남겼습니다!'},700)}
  function alarmOff(){try{speechSynthesis.cancel()}catch(e){}$('iqs_ban').style.display='none';clearInterval(alarmT);alarmT=null;clearInterval(titleT);titleT=null;document.title=title0}
  function un(){return SES.filter(function(s){return !s.kicked&&s.last_visitor_msg_id>s.ack_msg_id})}
- async function ack(list){var b=B();for(var i=0;i<list.length;i++){var s=list[i];await b.from('inq_sessions').update({ack_msg_id:s.last_visitor_msg_id}).eq('id',s.id);s.ack_msg_id=s.last_visitor_msg_id}}
+ async function ack(list){if(!list.length)return;await R('inq_staff_ack',{p_ids:list.map(function(s){return s.id})});list.forEach(function(s){s.ack_msg_id=s.last_visitor_msg_id})}
  window.iqsConfirm=async function(){var l=un();alarmOff();await ack(l);paint();if(l.length){iqsOpen();if(!cur)pick(l[0].id)}};
- window.iqsOpen=function(){if(!ok){alert(WHY[why]||'연결을 확인하는 중입니다. 잠시 후 다시 눌러 주세요.');tick();return}panel=true;$('iqs_pn').style.display='flex';$('iqs_btn').style.display='none';paint()};
+ window.iqsOpen=async function(){if(!ok){if(why=='nokey'||why=='badkey'){if(await askKey()){await tick();if(ok){iqsOpen()}else if(why=='badkey')alert(WHY.badkey)}return}alert(WHY[why]||'연결을 확인하는 중입니다. 잠시 후 다시 눌러 주세요.');tick();return}panel=true;$('iqs_pn').style.display='flex';$('iqs_btn').style.display='none';paint()};
  window.iqsClose=function(){panel=false;$('iqs_pn').style.display='none';if(ok)$('iqs_btn').style.display='block'};
  function paint(){var n=un().length,nb=$('iqs_n');nb.style.display=n?'inline':'none';nb.textContent=n;
   $('iqs_ls').innerHTML=SES.map(function(s){var u=!s.kicked&&s.last_visitor_msg_id>s.ack_msg_id;
    return'<div class="'+(s.id==cur?'on':'')+'" onclick="iqsPick(\''+s.id+'\')">'+(u?'🔴 ':'')+(s.kicked?'⛔ ':'')+'<b>'+esc(s.name)+'</b>'+(s.contact?' 📞':'')+'<small>'+esc(s.ip||'')+' · '+esc(kt(s.last_msg_at))+'</small></div>'}).join('')||'<div style="cursor:default;color:#64748b">아직 문의가 없습니다.</div>'}
  async function thread(){var b=B();if(!cur||!b)return;var s=SES.filter(function(x){return x.id==cur})[0];if(!s)return;
-  var r=await b.from('inq_messages').select('*').eq('session_id',cur).order('id');if(r.error)return;
+  var r=await R('inq_staff_msgs',{p_session:cur});if(r.error)return;
   var lg=$('iqs_lg'),near=lg.scrollHeight-lg.scrollTop-lg.clientHeight<80;
   MSG={};lg.innerHTML=(r.data||[]).map(function(m){MSG[m.id]=m.body;return'<div class="m '+(m.from_staff?'s':'')+'">'+esc(m.body)+'<i>'+(m.from_staff?'직원 · ':'')+esc(kt(m.created_at))+(m.from_staff?'':' · <u style="cursor:pointer" onclick="iqsCopy('+m.id+')">복사</u>')+'</i></div>'}).join('');if(near)lg.scrollTop=lg.scrollHeight;
   MSG.c=s.contact||'';$('iqs_who').innerHTML='<b>'+esc(s.name)+'</b> · '+esc(s.ip||'IP 불명')+(s.contact?' · 📞 <b>'+esc(s.contact)+'</b> <u style="cursor:pointer" onclick="iqsCopy(\'c\')">복사</u>':' · 연락처 없음')+(s.kicked?' · <span style="color:#dc2626">추방됨</span>':'');
@@ -40747,19 +40752,20 @@ function openExcelViewer(){
  async function pick(id){cur=id;var s=SES.filter(function(x){return x.id==id})[0];if(s&&s.last_visitor_msg_id>s.ack_msg_id){await ack([s]);if(!un().length)alarmOff()}paint();await thread();var lg=$('iqs_lg');lg.scrollTop=lg.scrollHeight}
  window.iqsPick=pick;
  window.iqsCopy=function(id){var t=MSG[id]||'';try{navigator.clipboard.writeText(t).then(function(){if(typeof showToast==='function')showToast('복사되었습니다')})}catch(e){var ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove()}};
- window.iqsReply=async function(){var t=$('iqs_tx'),v=t.value.trim(),b=B();if(!v||!cur||!b)return;t.value='';
-  var r=await b.from('inq_messages').insert({session_id:cur,from_staff:true,body:v,staff_name:'직원'});if(r.error){t.value=v;alert('전송 실패: '+r.error.message);return}
-  await b.from('inq_sessions').update({last_msg_at:new Date().toISOString()}).eq('id',cur);await thread()};
+ window.iqsReply=async function(){var t=$('iqs_tx'),v=t.value.trim();if(!v||!cur||!B())return;t.value='';
+  var r=await R('inq_staff_reply',{p_session:cur,p_body:v});if(r.error){t.value=v;alert('전송 실패: '+r.error.message);return}
+  await thread()};
  window.iqsKick=async function(){var s=SES.filter(function(x){return x.id==cur})[0];if(!s)return;
   if(!confirm('"'+s.name+'" ('+(s.ip||'IP 불명')+') 을(를) 강제 추방할까요?\n대화가 즉시 종료되고, 같은 IP는 문의 채팅을 다시 쓸 수 없습니다.\n(같은 공유기/회사 망의 다른 사람도 함께 막힐 수 있습니다. 해제는 이 화면에서 가능)'))return;
-  var r=await B().rpc('inq_kick',{p_session:cur,p_ban_ip:true});if(r.error){alert('추방 실패: '+r.error.message);return}await tick()};
- window.iqsUnban=async function(){if(!confirm('추방을 해제할까요?'))return;var r=await B().rpc('inq_unban',{p_session:cur});if(r.error){alert('해제 실패: '+r.error.message);return}await tick()};
+  var r=await R('inq_staff_kick',{p_session:cur,p_ban_ip:true});if(r.error){alert('추방 실패: '+r.error.message);return}await tick()};
+ window.iqsUnban=async function(){if(!confirm('추방을 해제할까요?'))return;var r=await R('inq_staff_unban',{p_session:cur});if(r.error){alert('해제 실패: '+r.error.message);return}await tick()};
  function gate(){try{return sessionStorage.getItem('jinjoo_pw_ok')=='1'}catch(e){return false}}
- async function tick(){if(!panel)$('iqs_btn').style.display=(ok||gate())?'block':'none';$('iqs_w').style.display=ok?'none':'inline';var b=B();if(!b){why='client';return}if(busy)return;busy=true;try{
-  if(!ok){var g=await b.auth.getSession();if(!g.data.session){why='nosess';return}var a=await b.rpc('is_admin');if(a.error||a.data!==true){why='notadmin';return}ok=true;$('iqs_w').style.display='none'}
-  var r=await b.from('inq_sessions').select('*').order('last_msg_at',{ascending:false}).limit(100);
-  if(r.error){ok=false;why='sql';$('iqs_w').style.display='inline';return}
-  SES=r.data||[];var l=un();paint();
+ async function tick(){if(!panel)$('iqs_btn').style.display=(ok||gate())?'block':'none';$('iqs_w').style.display=ok?'none':'inline';var bb=B();if(!bb){why='client';return}
+  if(!KEY()){why='nokey';if(gate()&&!sessionStorage.getItem('iq_asked')){try{sessionStorage.setItem('iq_asked','1')}catch(e){}if(await askKey())tick()}return}
+  if(busy)return;busy=true;try{
+  var r=await R('inq_staff_list');
+  if(r.error){ok=false;$('iqs_w').style.display='inline';why=/forbidden/.test(r.error.message||'')?'badkey':'sql';return}
+  ok=true;$('iqs_w').style.display='none';SES=r.data||[];var l=un();paint();
   if(l.length)alarmOn('🔔 누가 글을 남겼습니다! — '+l.map(function(s){return s.name}).slice(0,3).join(', ')+(l.length>3?' 외 '+(l.length-3)+'명':''));else alarmOff();
   if(panel&&cur)await thread()}finally{busy=false}}
  setInterval(tick,3000);setTimeout(tick,1500);
