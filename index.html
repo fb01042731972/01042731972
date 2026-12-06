@@ -40779,6 +40779,15 @@ function openExcelViewer(){
  function unlock(){try{var C=window.AudioContext||window.webkitAudioContext;if(!C)return;var was=ctx&&ctx.state=='running';if(!ctx)ctx=new C();if(ctx.state=='suspended')ctx.resume().then(function(){if(alarmT&&!was){beep();speak()}})}catch(e){}}
  var SPK='누가 글을 남겼습니다';
  function spkText(l){var n=[];l.forEach(function(x){var v=String(x.name||'').trim().slice(0,20);if(v&&v!=='방문자'&&n.indexOf(v)<0)n.push(v)});if(!n.length)return '누가 글을 남겼습니다';var more=l.length-n.length;return n.slice(0,2).join('님, ')+'님'+(n.length>2||more>0?' 외 '+Math.max(l.length-Math.min(n.length,2),1)+'명':'')+'이 글을 남겼습니다'}
+ var SPKkey='',SPKcache='';
+ async function spkFull(l){var key=l.map(function(s){return s.id+':'+s.last_visitor_msg_id}).join(',');if(key===SPKkey&&SPKcache)return SPKcache;
+  var parts=[];
+  for(var i=0;i<Math.min(l.length,2);i++){var s=l[i],nm=String(s.name||'').trim().slice(0,20);if(nm==='방문자')nm='';var body='';
+   try{var r=await R('inq_staff_msgs',{p_session:s.id});var ms=(r.data||[]).filter(function(m){return !m.from_staff});if(ms.length)body=String(ms[ms.length-1].body||'')}catch(e){}
+   body=body.replace(/https?:\/\/\S+/g,'링크').replace(/\s+/g,' ').trim().slice(0,80);
+   parts.push((nm?nm+'님, ':'손님, ')+(body||'글을 남겼습니다'))}
+  var t=parts.join('. 그리고 ')+(l.length>2?'. 외 '+(l.length-2)+'명':'');
+  SPKkey=key;SPKcache=t;return t}
  function speak(){try{if(!('speechSynthesis' in window))return;var u=new SpeechSynthesisUtterance(SPK);u.lang='ko-KR';speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
  ['click','keydown','touchstart'].forEach(function(ev){document.addEventListener(ev,unlock,{passive:true})});
  function beep(){unlock();if(!ctx)return;$('iqs_snd').style.display=ctx.state=='running'?'none':'inline';
@@ -40818,7 +40827,7 @@ function openExcelViewer(){
   var r=await R('inq_staff_list');
   if(r.error){ok=false;$('iqs_w').style.display='inline';why=/forbidden/.test(r.error.message||'')?'badkey':'sql';return}
   ok=true;$('iqs_w').style.display='none';SES=r.data||[];var l=un();paint();
-  if(l.length)SPK=spkText(l);
+  if(l.length){try{SPK=await spkFull(l)}catch(e){SPK=spkText(l)}}
   if(l.length)alarmOn('🔔 누가 글을 남겼습니다! — '+l.map(function(s){return s.name}).slice(0,3).join(', ')+(l.length>3?' 외 '+(l.length-3)+'명':''));else alarmOff();
   if(panel&&cur)await thread()}finally{busy=false}}
  setInterval(tick,3000);setTimeout(tick,1500);
