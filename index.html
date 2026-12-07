@@ -25968,8 +25968,10 @@ async function registerQuickIntakeShippingSchedule(opts) {
     
     const today = todayLocalISO();
     const list = loadPersonalSchedule();
+    const _qisOrderId = 'cal_qis_order_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const _qisShipId = shipAt ? 'cal_qis_ship_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6) : '';
     list.push({
-      id: 'cal_qis_order_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      id: _qisOrderId,
       date: today, time: '', title: titleOrder,
       memo: intakeMemo, type: 'intake', alarm: false, alarmFired: false, snoozeUntil: null,
       createdAt: new Date().toISOString()
@@ -25978,7 +25980,7 @@ async function registerQuickIntakeShippingSchedule(opts) {
     const shipDate = shipAt.slice(0, 10);
     const shipTime = shipAt.length >= 16 ? shipAt.slice(11, 16) : '09:00';
     list.push({
-      id: 'cal_qis_ship_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      id: _qisShipId,
       date: shipDate, time: shipTime, title: titleShip,
       memo: intakeMemo, type: 'intake', alarm: true, alarmFired: false, snoozeUntil: null,
       createdAt: new Date().toISOString()
@@ -25986,6 +25988,15 @@ async function registerQuickIntakeShippingSchedule(opts) {
     }
     savePersonalSchedule(list);
     if (typeof updateCalendarBadge === 'function') updateCalendarBadge();
+    // 진행현황 게시판 전화번호 조회용: 번호 자체는 올리지 않고, 서버가 비밀 값을 섞어 해시로만 저장합니다.
+    if (tel) {
+      try {
+        const _c = _calClient();
+        if (_c) [_qisOrderId, _qisShipId].filter(Boolean).forEach(function (id) {
+          _c.rpc('prog_tel_register', { p_id: id, p_tel: tel }).then(function (r) { if (r && r.error) console.warn('전화번호 조회 등록 실패:', r.error); });
+        });
+      } catch (e) { console.warn('전화번호 조회 등록 예외:', e); }
+    }
   } catch (e) { console.error('빠른접수 → 달력 자동등록 실패:', e); }
 
   if (!alreadyTrackedByQuote && shipAt) {
