@@ -25760,8 +25760,14 @@ function submitQuickIntake() {
   const name = document.getElementById('qi_name').value.trim();
   const addr = document.getElementById('qi_addr').value.trim();
   const tel = document.getElementById('qi_tel').value.trim();
-  const item = document.getElementById('qi_item').value.trim();
-  const qty = document.getElementById('qi_qty').value.trim();
+  let item = document.getElementById('qi_item').value.trim();
+  let qty = document.getElementById('qi_qty').value.trim();
+  // 🛠 물품명 끝에 수량이 적혀 있고(예: "스텐링 4개") 수량 칸이 기본값(1)이거나 비어 있으면,
+  //    그 숫자를 수량으로 옮기고 물품명에서는 뺍니다. → "스텐링 4개 (1개)" 같은 불일치 방지, "스텐링 (4개)"로 통일
+  {
+    const m = item.match(/^(.*\S)\s+(\d+)\s*(개|EA|ea|Ea|pcs|PCS|세트|set|SET|대|매)$/);
+    if (m && (qty === '' || qty === '1')) { item = m[1].trim(); qty = m[2]; }
+  }
   const memo = document.getElementById('qi_memo').value.trim();
   const price = parseInt(document.getElementById('qi_price').value, 10) || 0;
   const shipAt = document.getElementById('qi_shipAt').value;
@@ -25946,7 +25952,16 @@ async function registerQuickIntakeShippingSchedule(opts) {
     if (detail && window.crypto && crypto.subtle) lockTag = '\n[[LOCK:' + await calEncryptDetail(detail, CAL_DETAIL_PW) + ']]';
   } catch (e) { console.error('빠른접수 암호화 실패:', e); }
   // 암호화에 실패하면 내용은 올리지 않고 접수 사실만 남깁니다.
-  const intakeMemo = '빠른접수로 자동 등록됨 (내용은 비밀번호로 열람)' + lockTag;
+  // 진행현황 게시판용 공개 표시값(상호는 앞 글자를 #로 가림, 연락처·주소는 포함하지 않음)
+  const _pubName = (function (n) {
+    n = String(n || '').replace(/\(주\)|㈜|\(유\)|주식회사/g, '').trim();
+    if (!n) return '';
+    const k = n.length >= 3 ? 2 : 1;
+    return '#'.repeat(k) + n.slice(k);
+  })(name);
+  const _pubItem = [item, qty ? `(${qty}개)` : ''].filter(Boolean).join(' ');
+  const pubLine = (_pubName || _pubItem) ? '\n공개표시: ' + _pubName + ' / ' + _pubItem : '';
+  const intakeMemo = '빠른접수로 자동 등록됨 (내용은 비밀번호로 열람)' + pubLine + lockTag;
   const titleOrder = '🏷️ 접수 🔒';
   const titleShip = '🚚 출고예정 🔒';
   try {
