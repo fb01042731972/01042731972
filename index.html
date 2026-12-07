@@ -25954,7 +25954,9 @@ async function registerQuickIntakeShippingSchedule(opts) {
   // 암호화에 실패하면 내용은 올리지 않고 접수 사실만 남깁니다.
   // 진행현황 게시판용 공개 표시값(상호는 앞 글자를 #로 가림, 연락처·주소는 포함하지 않음)
   const _pubName = (function (n) {
-    n = String(n || '').replace(/\(주\)|㈜|\(유\)|주식회사/g, '').trim();
+    n = String(n || '').replace(/\(주\)|㈜|\(유\)|주식회사/g, '');
+    // 전화번호 뒷자리처럼 보이는 숫자(4자리 이상)는 공개 표시에서 제외
+    n = n.replace(/[\s\-]*\d{4,}[\s\-]*/g, ' ').trim();
     if (!n) return '';
     const k = n.length >= 3 ? 2 : 1;
     return '#'.repeat(k) + n.slice(k);
