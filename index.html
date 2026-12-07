@@ -8044,26 +8044,6 @@ window.getLeBoardClient = function(){
 
 <button onclick="printActiveDoc()" title="인쇄창이 열리면 '대상/프린터'에서 PDF로 저장도 선택할 수 있습니다" class="no-print bg-blue-600 hover:bg-blue-500 text-white font-bold" style="position:fixed;right:22px;bottom:22px;z-index:90;padding:12px 18px;border-radius:9999px;border:none;box-shadow:0 6px 16px rgba(0,0,0,.25);cursor:pointer;font-size:14px">🖨️ 인쇄 / PDF 저장</button>
 <button onclick="openQuickIntakeModal()" title="전화로 주문 받을 때 상호·주소·물품명만 빠르게 적고, 업체정보 저장+라벨 인쇄까지 한번에" class="no-print text-white font-bold" style="position:fixed;left:22px;bottom:22px;z-index:90;padding:12px 18px;border-radius:9999px;border:none;box-shadow:0 6px 16px rgba(0,0,0,.25);cursor:pointer;font-size:14px;background:#ea580c" onmouseover="this.style.background='#f97316'" onmouseout="this.style.background='#ea580c'">🏷️ 빠른접수</button>
-<button id="cargoFabBtn" onclick="window.open('https://yeodonhyeog-creator.github.io/progress/cargo.html','_blank','noopener')" title="화물 접수 문구를 만들어 복사·문자·카톡으로 보냅니다(새 창)" class="no-print text-white font-bold" style="position:fixed;left:22px;bottom:78px;z-index:90;padding:12px 18px;border-radius:9999px;border:none;box-shadow:0 6px 16px rgba(0,0,0,.25);cursor:pointer;font-size:14px;background:#ea580c" onmouseover="this.style.background='#f97316'" onmouseout="this.style.background='#ea580c'">🚚 화물접수</button>
-<script>
-/* 🚚 화물접수 플로팅 버튼: 🏷️ 빠른접수 버튼 바로 위에 같은 줄로 붙입니다(빠른접수 위치가 바뀌어도 따라감) */
-(function(){
-  function place(){
-    try{
-      var c=document.getElementById('cargoFabBtn');
-      var q=document.querySelector('button[onclick="openQuickIntakeModal()"]');
-      if(!c||!q)return;
-      var r=q.getBoundingClientRect();
-      if(!r.width)return;
-      c.style.left=r.left+'px';c.style.right='auto';
-      c.style.bottom=(window.innerHeight-r.top+10)+'px';
-      c.style.display='';
-    }catch(e){}
-  }
-  window.addEventListener('load',place);window.addEventListener('resize',place);
-  setInterval(place,1500);setTimeout(place,300);
-})();
-</script>
 
 <!-- ════════════════════════ 상단 헤더 바 ════════════════════════ -->
 <div class="max-w-5xl mx-auto bg-white rounded-lg shadow-md mb-4 p-4 no-print">
@@ -8075,7 +8055,6 @@ window.getLeBoardClient = function(){
     <!-- 버튼 영역: 회사명과 별도 영역이라 버튼을 옮겨도 회사명에 영향 없음 -->
     <div id="hdrBtnBar" class="flex gap-1 flex-wrap justify-end">
       <button onclick="window.open('https://yeodonhyeog-creator.github.io/progress/progress.html','_blank','noopener')" title="제품 진행현황 게시판을 새 창으로 엽니다" class="hdr-btn" style="background:#16a34a">🏭 제품 진행현황</button>
-      <button onclick="window.open('https://yeodonhyeog-creator.github.io/progress/cargo.html','_blank','noopener')" title="화물 접수 문구를 만들어 복사·문자·카톡으로 보냅니다(새 창)" class="hdr-btn" style="background:#ea580c">🚚 화물 접수</button>
       <div style="position:relative;display:inline-block">
         <button id="imgToolsMenuBtn" onclick="toggleImgToolsMenu()" title="이미지편집기 · 사진정리대" class="hdr-btn" style="background:#0369a1">🖼️ 이미지도구 ▾</button>
         <div id="imgToolsMenu" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 12px 28px rgba(0,0,0,.15);z-index:60;min-width:220px;overflow:hidden">
