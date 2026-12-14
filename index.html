@@ -1622,6 +1622,7 @@
       <button id="leChatEmojiBtn" onclick="leChatToggleEmojiPicker(event)" title="이모티콘" style="background:#f1f5f9;color:#51667E;border:1px solid #cbd5e1;border-radius:6px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;line-height:1;">😊</button>
       <button id="leChatCallBtn" onclick="leChatCallToggle(event)" title="호출 문구 (받는 사람 PC가 소리내어 읽음)" style="background:#f1f5f9;color:#51667E;border:1px solid #cbd5e1;border-radius:6px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;line-height:1;">📢</button>
       <input id="leChatInput" type="text" placeholder="메시지 입력... (😊 눌러 이모티콘 추가)" style="flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:7px 9px;font-size:12.5px;min-width:0;" onkeydown="if(event.key==='Enter') leChatSend()">
+      <label title="체크하고 보내면 받는 사람이 '확인'을 누를 때까지 알림이 계속 뜹니다" style="display:flex;align-items:center;gap:3px;font-size:11.5px;font-weight:700;color:#b45309;cursor:pointer;flex-shrink:0;white-space:nowrap;"><input type="checkbox" id="leChatAckChk" style="margin:0;cursor:pointer;">🔔확인</label>
       <button onclick="leChatSend()" style="background:#51667E;color:#fff;border:none;border-radius:6px;padding:0 12px;font-size:12.5px;font-weight:700;cursor:pointer;flex-shrink:0;">전송</button>
       </div>
     </div>
@@ -4120,6 +4121,109 @@ window.getLeBoardClient = function(){
     } catch(e) {}
   }
 
+  // ── 🔔 확인요청: 보낸 사람이 '🔔확인'을 체크하고 보내면, 받는 사람이 [확인]을 누를 때까지 알림(소리·팝업·깜빡임)이 반복됨 ──
+  const LE_ACK_KEY = 'leChatAckedIds';
+  const LE_ACK_MAX_AGE = 3 * 24 * 3600 * 1000; // 3일 지난 요청은 더 이상 띄우지 않음
+  let leChatAckPending = {};   // id -> msg
+  let leChatAckTimer = null, leChatAckTitleTimer = null, leChatAckOrigTitle = null;
+  function leChatAckedSet(){ try { return new Set(JSON.parse(localStorage.getItem(LE_ACK_KEY) || '[]')); } catch(e) { return new Set(); } }
+  function leChatAckSaveSet(set){ try { localStorage.setItem(LE_ACK_KEY, JSON.stringify(Array.from(set).slice(-300))); } catch(e) {} }
+  function leChatAckBox(){
+    let b = document.getElementById('leChatAckBox');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'leChatAckBox';
+      b.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:8px;width:min(92vw,380px);';
+      document.body.appendChild(b);
+    }
+    return b;
+  }
+  function leChatAckRender(){
+    const b = leChatAckBox();
+    const ids = Object.keys(leChatAckPending);
+    b.innerHTML = ids.map(function(id){
+      const m = leChatAckPending[id];
+      const txt = m.content || (m.file_url ? '📎 ' + (m.file_name || '첨부파일') : '(메시지)');
+      return '<div style="background:#fff8ed;border:2px solid #f59e0b;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.28);padding:12px 14px;animation:leChatBlinkAnim 1s ease-in-out infinite;">'
+        + '<div style="font-size:12px;font-weight:800;color:#b45309;margin-bottom:4px;">🔔 확인 요청 — ' + leChatEscape(m.sender || '') + '</div>'
+        + '<div style="font-size:13.5px;color:#1f2937;word-break:break-all;max-height:96px;overflow:auto;margin-bottom:9px;">' + leChatEscape(String(txt).slice(0, 300)) + '</div>'
+        + '<div style="display:flex;gap:6px;justify-content:flex-end;">'
+        + '<button onclick="leChatAckOpen(\'' + String(id).replace(/'/g, '') + '\')" style="background:#fff;color:#92400e;border:1px solid #fcd9a6;border-radius:6px;padding:6px 12px;font-size:12.5px;font-weight:700;cursor:pointer;">대화 보기</button>'
+        + '<button onclick="leChatAckConfirm(\'' + String(id).replace(/'/g, '') + '\')" style="background:#f59e0b;color:#1c1000;border:none;border-radius:6px;padding:6px 16px;font-size:13px;font-weight:800;cursor:pointer;">✔ 확인</button>'
+        + '</div></div>';
+    }).join('');
+  }
+  function leChatAckRemind(){
+    const ids = Object.keys(leChatAckPending);
+    if (!ids.length) return;
+    const m = leChatAckPending[ids[0]];
+    if (leChatSoundEnabled()) { try { leChatPlayNotifySoundFor(m.sender, m.call_text); } catch(e) {} }
+    leChatStartBlink();
+  }
+  function leChatAckStartLoop(){
+    if (!leChatAckTimer) leChatAckTimer = setInterval(leChatAckRemind, 6000);
+    if (!leChatAckTitleTimer) {
+      leChatAckOrigTitle = document.title;
+      let on = false;
+      leChatAckTitleTimer = setInterval(function(){
+        on = !on;
+        document.title = on ? '🔔 확인 요청이 있습니다' : leChatAckOrigTitle;
+      }, 1000);
+    }
+  }
+  function leChatAckStopLoop(){
+    if (leChatAckTimer) { clearInterval(leChatAckTimer); leChatAckTimer = null; }
+    if (leChatAckTitleTimer) {
+      clearInterval(leChatAckTitleTimer); leChatAckTitleTimer = null;
+      if (leChatAckOrigTitle != null) document.title = leChatAckOrigTitle;
+    }
+  }
+  function leChatAckAdd(msg){
+    if (!msg || msg.id == null) return;
+    const id = String(msg.id);
+    if (leChatAckPending[id] || leChatAckedSet().has(id)) return;
+    leChatAckPending[id] = msg;
+    leChatAckRender();
+    leChatAckStartLoop();
+    leChatAckRemind();
+    try {
+      if (window.Notification && Notification.permission === 'granted') {
+        const n = new Notification('🔔 ' + (msg.sender || '') + '님의 확인 요청', { body: msg.content || '📎 첨부파일', requireInteraction: true, tag: 'leChatAck_' + id });
+        n.onclick = function(){ try { window.focus(); } catch(e) {} n.close(); };
+      }
+    } catch(e) {}
+  }
+  // 접속 전/재접속 시 놓친 확인요청 다시 띄우기
+  function leChatAckScan(){
+    if (!leChatNickname) return;
+    const acked = leChatAckedSet(), now = Date.now();
+    (leChatMsgCache || []).forEach(function(m){
+      if (!m || !m.need_ack || m.id == null) return;
+      if (leChatNorm(m.sender) === leChatNorm(leChatNickname)) return;
+      if (acked.has(String(m.id))) return;
+      const t = m.created_at ? new Date(m.created_at).getTime() : 0;
+      if (!t || now - t > LE_ACK_MAX_AGE) return;
+      if (!leChatIsVisibleToMe(m)) return;
+      leChatAckAdd(m);
+    });
+  }
+  window.leChatAckConfirm = function(id){
+    const m = leChatAckPending[id];
+    delete leChatAckPending[id];
+    const set = leChatAckedSet(); set.add(String(id)); leChatAckSaveSet(set);
+    if (m) { try { leChatSeen.add(leChatMsgId(m)); leChatMarkRead(leChatConvKeyOf(m)); } catch(e) {} } // 보낸 사람 쪽에 '읽음'으로 표시됨
+    leChatAckRender();
+    if (!Object.keys(leChatAckPending).length) leChatAckStopLoop();
+  };
+  window.leChatAckOpen = function(id){
+    const m = leChatAckPending[id]; if (!m) return;
+    try {
+      const win = document.getElementById('leChatWindow');
+      if (win && win.style.display !== 'flex' && typeof window.leChatToggle === 'function') window.leChatToggle();
+      if (typeof window.leChatOpenConv === 'function') window.leChatOpenConv(leChatConvKeyOf(m));
+    } catch(e) {}
+  };
+
   function leChatSubscribe(){
     if (leChatChannel) return;
     leChatChannel = supaClient
@@ -4158,6 +4262,7 @@ window.getLeBoardClient = function(){
         }
         if (leChatViewMode === 'list' || !inThisThread) leChatRenderConvList();
         const win = document.getElementById('leChatWindow');
+        if (!isMine && payload.new.need_ack) leChatAckAdd(payload.new);
         if (!isMine) {
           // 받을 때만 알림음 (내가 보낸 메시지에는 재생 안 함). 보낸 사람이 알림음을 지정해뒀으면 그 소리를 재생.
           if (leChatSoundEnabled()) leChatPlayNotifySoundFor(payload.new.sender, payload.new.call_text);
@@ -4214,6 +4319,7 @@ window.getLeBoardClient = function(){
     try {
       await Promise.all([leChatLoadHistory(), leChatLoadReadState()]);
       leChatRecomputeUnread();
+      leChatAckScan();
     } catch(e) { console.warn('[leChat] 재동기화 실패', e); }
     leChatResyncBusy = false;
   }
@@ -4925,6 +5031,9 @@ window.getLeBoardClient = function(){
       const callEl = document.getElementById('leChatCallInput');
       const callTxt = callEl ? callEl.value.trim().slice(0, 40) : '';
       if (callTxt) payload.call_text = callTxt;
+      const ackChk = document.getElementById('leChatAckChk');
+      const needAck = !!(ackChk && ackChk.checked);
+      if (needAck) payload.need_ack = true;
       let { data: inserted, error } = await supaClient.from('chat_messages').insert(payload).select('*').single();
       if (error && callTxt && /call_text/.test(error.message || '')) {
         delete payload.call_text;
@@ -4932,7 +5041,14 @@ window.getLeBoardClient = function(){
         inserted = r2.data; error = r2.error;
         if (!error) alert('호출 문구는 아직 사용할 수 없어 메시지만 보냈습니다.\nSupabase SQL Editor에서 다음을 실행해 주세요:\nalter table public.chat_messages add column if not exists call_text text;');
       }
+      if (error && needAck && /need_ack/.test(error.message || '')) {
+        delete payload.need_ack;
+        const r3 = await supaClient.from('chat_messages').insert(payload).select('*').single();
+        inserted = r3.data; error = r3.error;
+        if (!error) alert('확인요청 기능은 아직 사용할 수 없어 메시지만 보냈습니다.\nSupabase SQL Editor에서 다음을 실행해 주세요:\nalter table public.chat_messages add column if not exists need_ack boolean default false;');
+      }
       if (error) throw error;
+      if (ackChk) ackChk.checked = false;
       if (callEl && callTxt) { callEl.value = ''; leChatCallMark(); }
       // Supabase Realtime가 꺼져 있어도 내가 보낸 메시지가 즉시 보이도록 낙관적 반영
       if (inserted && !leChatMsgCache.some(function(m){ return inserted.id != null && m.id != null && String(m.id) === String(inserted.id); })) {
