@@ -1622,7 +1622,10 @@
       <button id="leChatEmojiBtn" onclick="leChatToggleEmojiPicker(event)" title="이모티콘" style="background:#f1f5f9;color:#51667E;border:1px solid #cbd5e1;border-radius:6px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;line-height:1;">😊</button>
       <button id="leChatCallBtn" onclick="leChatCallToggle(event)" title="호출 문구 (받는 사람 PC가 소리내어 읽음)" style="background:#f1f5f9;color:#51667E;border:1px solid #cbd5e1;border-radius:6px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;line-height:1;">📢</button>
       <input id="leChatInput" type="text" placeholder="메시지 입력... (😊 눌러 이모티콘 추가)" style="flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:7px 9px;font-size:12.5px;min-width:0;" onkeydown="if(event.key==='Enter') leChatSend()">
-      <label title="체크하고 보내면 받는 사람이 '확인'을 누를 때까지 알림이 계속 뜹니다" style="display:flex;align-items:center;gap:3px;font-size:11.5px;font-weight:700;color:#b45309;cursor:pointer;flex-shrink:0;white-space:nowrap;"><input type="checkbox" id="leChatAckChk" style="margin:0;cursor:pointer;">🔔확인</label>
+      <label title="체크하고 보내면 받는 사람이 '확인'을 누를 때까지 알림이 계속 뜹니다" style="display:flex;align-items:center;gap:3px;font-size:11.5px;font-weight:700;color:#b45309;cursor:pointer;flex-shrink:0;white-space:nowrap;"><input type="checkbox" id="leChatAckChk" style="margin:0;cursor:pointer;" onchange="var q=document.getElementById('leChatAckLimit');if(q)q.style.display=this.checked?'inline-block':'none';">🔔확인</label>
+      <select id="leChatAckLimit" title="확인요청 유효시간 (이 시간이 지나면 받는 사람 화면에 더 이상 뜨지 않음)" style="display:none;background:#fff8ed;color:#92400e;border:1px solid #fcd9a6;border-radius:6px;padding:0 2px;font-size:11px;flex-shrink:0;max-width:74px;">
+        <option value="0">제한없음</option><option value="10">10분</option><option value="30">30분</option><option value="60">1시간</option><option value="360">6시간</option><option value="1440">24시간</option><option value="4320">3일</option>
+      </select>
       <button onclick="leChatSend()" style="background:#51667E;color:#fff;border:none;border-radius:6px;padding:0 12px;font-size:12.5px;font-weight:700;cursor:pointer;flex-shrink:0;">전송</button>
       </div>
     </div>
@@ -4123,7 +4126,6 @@ window.getLeBoardClient = function(){
 
   // ── 🔔 확인요청: 보낸 사람이 '🔔확인'을 체크하고 보내면, 받는 사람이 [확인]을 누를 때까지 알림(소리·팝업·깜빡임)이 반복됨 ──
   const LE_ACK_KEY = 'leChatAckedIds';
-  const LE_ACK_MAX_AGE = 3 * 24 * 3600 * 1000; // 3일 지난 요청은 더 이상 띄우지 않음
   let leChatAckPending = {};   // id -> msg
   let leChatAckTimer = null, leChatAckTitleTimer = null, leChatAckOrigTitle = null;
   function leChatAckedSet(){ try { return new Set(JSON.parse(localStorage.getItem(LE_ACK_KEY) || '[]')); } catch(e) { return new Set(); } }
@@ -4154,6 +4156,13 @@ window.getLeBoardClient = function(){
     }).join('');
   }
   function leChatAckRemind(){
+    // 유효시간이 지난 요청은 팝업에서 내림
+    let changed = false;
+    Object.keys(leChatAckPending).forEach(function(id){
+      const u = leChatAckPending[id].ack_until;
+      if (u && Date.now() > new Date(u).getTime()) { delete leChatAckPending[id]; changed = true; }
+    });
+    if (changed) { leChatAckRender(); if (!Object.keys(leChatAckPending).length) { leChatAckStopLoop(); return; } }
     const ids = Object.keys(leChatAckPending);
     if (!ids.length) return;
     const m = leChatAckPending[ids[0]];
@@ -4180,6 +4189,7 @@ window.getLeBoardClient = function(){
   }
   function leChatAckAdd(msg){
     if (!msg || msg.id == null) return;
+    if (msg.ack_until && Date.now() > new Date(msg.ack_until).getTime()) return; // 유효시간 지난 요청
     const id = String(msg.id);
     if (leChatAckPending[id] || leChatAckedSet().has(id)) return;
     leChatAckPending[id] = msg;
@@ -4196,13 +4206,11 @@ window.getLeBoardClient = function(){
   // 접속 전/재접속 시 놓친 확인요청 다시 띄우기
   function leChatAckScan(){
     if (!leChatNickname) return;
-    const acked = leChatAckedSet(), now = Date.now();
+    const acked = leChatAckedSet();
     (leChatMsgCache || []).forEach(function(m){
       if (!m || !m.need_ack || m.id == null) return;
       if (leChatNorm(m.sender) === leChatNorm(leChatNickname)) return;
       if (acked.has(String(m.id))) return;
-      const t = m.created_at ? new Date(m.created_at).getTime() : 0;
-      if (!t || now - t > LE_ACK_MAX_AGE) return;
       if (!leChatIsVisibleToMe(m)) return;
       leChatAckAdd(m);
     });
@@ -4287,6 +4295,7 @@ window.getLeBoardClient = function(){
           el = document.querySelector('[data-msg-created="' + old.created_at + '"][data-msg-sender="' + (old.sender||'') + '"]');
         }
         if (el) el.remove();
+        if (old.id != null && leChatAckPending[String(old.id)]) { delete leChatAckPending[String(old.id)]; leChatAckRender(); if (!Object.keys(leChatAckPending).length) leChatAckStopLoop(); }
         leChatRenderConvList();
         leChatUpdatePinBanner();
       })
@@ -5033,13 +5042,21 @@ window.getLeBoardClient = function(){
       if (callTxt) payload.call_text = callTxt;
       const ackChk = document.getElementById('leChatAckChk');
       const needAck = !!(ackChk && ackChk.checked);
+      const ackMin = needAck ? parseInt((document.getElementById('leChatAckLimit') || {}).value || '0', 10) : 0;
       if (needAck) payload.need_ack = true;
+      if (needAck && ackMin > 0) payload.ack_until = new Date(Date.now() + ackMin * 60000).toISOString();
       let { data: inserted, error } = await supaClient.from('chat_messages').insert(payload).select('*').single();
       if (error && callTxt && /call_text/.test(error.message || '')) {
         delete payload.call_text;
         const r2 = await supaClient.from('chat_messages').insert(payload).select('*').single();
         inserted = r2.data; error = r2.error;
         if (!error) alert('호출 문구는 아직 사용할 수 없어 메시지만 보냈습니다.\nSupabase SQL Editor에서 다음을 실행해 주세요:\nalter table public.chat_messages add column if not exists call_text text;');
+      }
+      if (error && payload.ack_until && /ack_until/.test(error.message || '')) {
+        delete payload.ack_until;
+        const r4 = await supaClient.from('chat_messages').insert(payload).select('*').single();
+        inserted = r4.data; error = r4.error;
+        if (!error) alert('유효시간 기능은 아직 사용할 수 없어 시간 제한 없이 보냈습니다.\nSupabase SQL Editor에서 다음을 실행해 주세요:\nalter table public.chat_messages add column if not exists ack_until timestamptz;');
       }
       if (error && needAck && /need_ack/.test(error.message || '')) {
         delete payload.need_ack;
@@ -5048,7 +5065,7 @@ window.getLeBoardClient = function(){
         if (!error) alert('확인요청 기능은 아직 사용할 수 없어 메시지만 보냈습니다.\nSupabase SQL Editor에서 다음을 실행해 주세요:\nalter table public.chat_messages add column if not exists need_ack boolean default false;');
       }
       if (error) throw error;
-      if (ackChk) ackChk.checked = false;
+      if (ackChk) { ackChk.checked = false; const q = document.getElementById('leChatAckLimit'); if (q) { q.style.display = 'none'; q.value = '0'; } }
       if (callEl && callTxt) { callEl.value = ''; leChatCallMark(); }
       // Supabase Realtime가 꺼져 있어도 내가 보낸 메시지가 즉시 보이도록 낙관적 반영
       if (inserted && !leChatMsgCache.some(function(m){ return inserted.id != null && m.id != null && String(m.id) === String(inserted.id); })) {
