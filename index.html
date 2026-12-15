@@ -152,8 +152,8 @@
     viaAnchor(blob, name);
     if (!opts.silent) toast('⬇️ ' + name + ' 저장을 시작했습니다.');
     // 저장 도우미 창(오른쪽 아래 팝업)은 다른 작업을 가려서 자동으로 띄우지 않습니다.
-    // 필요하면 LJSave.showPanel = true 로 다시 켤 수 있습니다.
-    if (window.LJSave && window.LJSave.showPanel === true) showPanel(blob, name, opts.description);
+    // '끌어서 저장' 버튼처럼 opts.panel === true 로 요청했을 때만 표시합니다.
+    if (opts.panel === true) showPanel(blob, name, opts.description);
     return true;
   }
   function save(data, filename, opts){
@@ -445,6 +445,8 @@
 
   window.LJSave = {
     save: save,
+    // 저장 도우미 창만 띄우기 (끌어서 저장 버튼용) — 파일을 만들지 않고 창만 열어 폴더로 끌어넣게 함
+    panel: function(data, filename, opts){ opts = opts || {}; showPanel(toBlob(data, opts.mime), safeName(filename), opts.description); },
     saveText: function(text, filename, opts){ opts = opts || {}; return save(new Blob([text], { type: opts.mime || 'text/plain;charset=utf-8' }), filename, opts); },
     saveJSON: function(obj, filename, opts){ var s = (typeof obj === 'string') ? obj : JSON.stringify(obj, null, 2); return save(new Blob([s], { type: 'application/json' }), filename, Object.assign({ description: 'JSON 파일' }, opts || {})); },
     // 앱 안에 열린 iframe(CAD 뷰어, 레이저 견적 계산기 등) 안에서 만드는 파일도 같은 방식으로 저장
@@ -10964,6 +10966,7 @@ window.getLeBoardClient = function(){
         <button id="contactExportBtn" class="ctc-btn ctc-btn-purple" onclick="toggleContactMenu('export')">📤 내보내기 ▾</button>
         <div id="contactExportMenu" class="ctc-menu" style="display:none;min-width:230px">
           <div class="ctc-menu-item" onclick="closeContactMenus();exportContactsCSV()">📄 CSV로 저장</div>
+          <div class="ctc-menu-item" onclick="closeContactMenus();exportContactsCSVDrag()">🖱️ CSV 끌어서 저장 (폴더로 끌어넣기)</div>
           <div class="ctc-menu-item" onclick="closeContactMenus();exportContactsVCard()">📇 vCard(.vcf)로 저장 (휴대폰용)</div>
           <div class="ctc-menu-item" onclick="closeContactMenus();exportContactsXLSX()">📊 엑셀(XLSX)로 저장</div>
         </div>
@@ -26791,7 +26794,7 @@ function maybeAutoBackupContacts() {
     const now = Date.now();
     if (now - last < CONTACTS_AUTOBACKUP_INTERVAL_MS) return;
     localStorage.setItem(K_CONTACTS_AUTOBACKUP_TS, String(now));
-    if (typeof exportContactsCSV === 'function') exportContactsCSV();
+    if (typeof exportContactsCSVAuto === 'function') exportContactsCSVAuto();
   } catch (e) { console.error('업체 자동 백업 실패:', e); }
 }
 
@@ -27791,16 +27794,31 @@ function csvEscape(v) {
   const s = String(v == null ? '' : v);
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
-function exportContactsCSV() {
-  const list = loadContacts();
-  if (!list.length) { showToast('내보낼 연락처가 없습니다.'); return; }
+function buildContactsCSV(list) {
   const header = CONTACT_EXPORT_COLUMNS.map(c => c[1]);
   const lines = [header.map(csvEscape).join(',')];
   list.forEach(c => {
     lines.push(CONTACT_EXPORT_COLUMNS.map(([key]) => csvEscape(c[key] || '')).join(','));
   });
-  const csvStr = '\uFEFF' + lines.join('\r\n'); // BOM 포함 → 엑셀에서 한글이 깨지지 않도록
-  downloadBlob(csvStr, `연락처_${contactExportStamp()}.csv`, 'text/csv;charset=utf-8');
+  return '\uFEFF' + lines.join('\r\n'); // BOM 포함 → 엑셀에서 한글이 깨지지 않도록
+}
+function exportContactsCSV() {
+  const list = loadContacts();
+  if (!list.length) { showToast('내보낼 연락처가 없습니다.'); return; }
+  downloadBlob(buildContactsCSV(list), `연락처_${contactExportStamp()}.csv`, 'text/csv;charset=utf-8');
+}
+// 자동 백업용 — 저장 위치 창·팝업 없이 기본 다운로드 폴더로 조용히 저장
+function exportContactsCSVAuto() {
+  const list = loadContacts();
+  if (!list.length) return;
+  LJSave.save(new Blob([buildContactsCSV(list)], { type: 'text/csv;charset=utf-8' }),
+    `연락처_${contactExportStamp()}.csv`, { picker: false, silent: true, description: 'CSV 파일' });
+}
+// 별도 버튼 — 눌렀을 때만 저장 도우미 창을 띄워 폴더로 끌어서 넣을 수 있게 함
+function exportContactsCSVDrag() {
+  const list = loadContacts();
+  if (!list.length) { showToast('내보낼 연락처가 없습니다.'); return; }
+  LJSave.panel(buildContactsCSV(list), `연락처_${contactExportStamp()}.csv`, { mime: 'text/csv;charset=utf-8', description: 'CSV 파일' });
 }
 function exportContactsVCard() {
   const list = loadContacts();
