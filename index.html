@@ -40450,6 +40450,10 @@ select:focus,textarea:focus,input:focus-visible,button:focus-visible{outline:2px
 #leChatWindow #leChatSearchScreen{background:#070D20!important}
 #leChatWindow #leChatSearchScreen>div:first-child{background:rgba(34,211,238,.06)!important;border-bottom:1px solid rgba(34,211,238,.2)!important}
 #leChatWindow input:not([type=checkbox]):not([type=radio]):not([type=file]),#leChatWindow textarea,#leChatWindow #leChatSearchInput,#leChatWindow #leChatFriendSearchInput{background-color:rgba(255,255,255,.06)!important;color:#EAF4FF!important;border:1px solid rgba(34,211,238,.30)!important}
+/* 📢 호출 문구 입력창: 연한 주황 배경 위에서 흰 글씨로 안 보이던 문제 수정 */
+#leChatWindow #leChatCallRow #leChatCallInput{background-color:#fff!important;color:#1c1000!important;border:1px solid #fcd9a6!important;caret-color:#1c1000}
+#leChatWindow #leChatCallRow #leChatCallInput::placeholder{color:#a8a29e!important}
+#leChatWindow #leChatCallRow #leChatCallInput:focus{border-color:#f59e0b!important;box-shadow:0 0 0 2px rgba(245,158,11,.25)!important;outline:none}
 #leChatWindow input:focus,#leChatWindow textarea:focus{border-color:#22D3EE!important;box-shadow:0 0 0 3px rgba(34,211,238,.18)!important}
 #leChatWindow input[type=checkbox]{accent-color:#22D3EE}
 #leChatWindow #leChatPlusMenu,#leChatWindow #leChatCaptureSubMenu,#leChatWindow #leChatEmojiPicker,#leChatWindow #leChatOnlineList{background:rgba(9,16,40,.96)!important;border:1px solid rgba(34,211,238,.35)!important;border-radius:14px!important;backdrop-filter:blur(16px);box-shadow:0 0 0 1px rgba(139,92,246,.25),0 18px 44px -14px rgba(34,211,238,.55)!important}
