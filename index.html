@@ -3821,9 +3821,20 @@ window.getLeBoardClient = function(){
         return supaClient.from('chat_messages').select('*')
           .order('created_at', { ascending: false }).limit(1000);
       };
-      const jobs = [ mk().is('receiver', null), mk().eq('receiver', '') ];
-      if (nick) { jobs.push(mk().eq('receiver', nick)); jobs.push(mk().eq('sender', nick)); }
-      const results = await Promise.all(jobs);
+      const mkList = [ function(){ return mk().is('receiver', null); }, function(){ return mk().eq('receiver', ''); } ];
+      if (nick) { mkList.push(function(){ return mk().eq('receiver', nick); }); mkList.push(function(){ return mk().eq('sender', nick); }); }
+      // 동시에 4개를 한꺼번에 보내면 Supabase 연결 풀이 꽉 찰 수 있어 순서대로 조회하고, 일시 오류는 재시도 + 15초 제한
+      const results = [];
+      for (const mkJob of mkList) {
+        let r;
+        try {
+          r = await Promise.race([
+            (async function(){ for (let t = 0; t < 3; t++) { const x = await mkJob(); if (!x.error || !/connection pool|timed? ?out|timeout|fetch|unavailable|503|504|520|522|524/i.test(x.error.message || '')) return x; await new Promise(function(res){ setTimeout(res, 1200 * (t + 1)); }); } return await mkJob(); })(),
+            new Promise(function(res){ setTimeout(function(){ res({ error: { message: '서버 응답 시간 초과' }, data: null }); }, 15000); })
+          ]);
+        } catch(ex) { r = { error: { message: String(ex && ex.message || ex) }, data: null }; }
+        results.push(r);
+      }
       const okResults = results.filter(function(r){ return !r.error; });
       if (!okResults.length) throw results[0].error;
       const byKey = {};
@@ -3853,10 +3864,12 @@ window.getLeBoardClient = function(){
       }
       document.getElementById('leChatConnDot').style.background = '#22c55e';
     } catch(e) {
-      if (listBox) listBox.innerHTML = '<div style="color:#dc2626;padding:10px;font-size:11px;line-height:1.6;">채팅 기록을 불러오지 못했습니다.<br>' + leChatEscape(e.message||'') + '</div>';
+      if (listBox) listBox.innerHTML = '<div style="color:#dc2626;padding:10px;font-size:11px;line-height:1.6;">채팅 기록을 불러오지 못했습니다.<br>' + leChatEscape(e.message||'') + '<br><button type="button" onclick="leChatLoadHistory()" style="margin-top:8px;padding:4px 12px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;">다시 불러오기</button></div>';
       document.getElementById('leChatConnDot').style.background = '#ef4444';
     }
   }
+
+  window.leChatLoadHistory = leChatLoadHistory;
 
   // ── 채팅 목록 화면: 대화(전체 + 직원별 1:1)별로 묶어서 최근 메시지 미리보기와 안읽음 표시 ──
   // ── 채팅 목록 화면 상단 탭 전환: '채팅' ↔ '친구' ──
@@ -5525,6 +5538,7 @@ window.getLeBoardClient = function(){
     }
     throw last;
   }
+  window.leChatRetry = leChatRetry; window.leChatIsTransient = leChatIsTransient;
   function leChatUploadErrMsg(e){
     var m = ((e && e.message) || '') + '';
     if (leChatIsTransient(e)) return '\n(서버가 일시적으로 바쁩니다. 잠시 후 다시 시도해 주세요. 계속되면 Supabase 프로젝트의 DB 연결 수/상태(Dashboard > Reports)를 확인하세요)';
@@ -5532,6 +5546,7 @@ window.getLeBoardClient = function(){
     if (/row-level security|policy|unauthorized|permission|403|401/i.test(m)) return '\n(chat-files 버킷의 업로드(INSERT) 정책을 확인하세요)';
     return '';
   }
+  window.leChatUploadErrMsg = leChatUploadErrMsg;
 
   // 실제 업로드 로직 — 파일 선택(leChatFileSelected)과 앱 내 카메라 촬영(leChatCameraShot) 양쪽에서 공용으로 사용
   window.leChatUploadFile = async function(file, lockHash){
@@ -5890,7 +5905,7 @@ window.getLeBoardClient = function(){
       const extMatch = filename.match(/\.[a-zA-Z0-9]+$/);
       const ext = extMatch ? extMatch[0] : '';
       const path = Date.now() + '_' + Math.random().toString(36).slice(2,8) + ext;
-      await leChatRetry(function(){ return supaClient.storage.from('chat-files').upload(path, blob, { contentType: blob.type || undefined, upsert: true }); });
+      await window.leChatRetry(function(){ return supaClient.storage.from('chat-files').upload(path, blob, { contentType: blob.type || undefined, upsert: true }); });
       const { data: pub } = supaClient.storage.from('chat-files').getPublicUrl(path);
       const capRow = {
         sender: leChatNickname,
@@ -5900,10 +5915,10 @@ window.getLeBoardClient = function(){
         receiver: leChatCurrentReceiver(),
         ...leChatExpiresExtra()
       };
-      await leChatRetry(function(){ return supaClient.from('chat_messages').insert(capRow); });
+      await window.leChatRetry(function(){ return supaClient.from('chat_messages').insert(capRow); });
       return true;
     } catch(e) {
-      alert('캡처 전송 실패: ' + (e.message || '') + leChatUploadErrMsg(e));
+      alert('캡처 전송 실패: ' + (e.message || '') + window.leChatUploadErrMsg(e));
       return false;
     } finally {
       progressEl.style.display = 'none';
