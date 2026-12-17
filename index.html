@@ -5503,6 +5503,36 @@ window.getLeBoardClient = function(){
     }
   };
 
+  // Supabase 일시 오류(연결 풀 고갈·타임아웃·네트워크 끊김) 자동 재시도 + 원인별 안내문
+  function leChatIsTransient(e){
+    var m = ((e && (e.message || e.error_description || e.error)) || '') + '';
+    var st = e && (e.status || e.statusCode);
+    return /connection pool|timed? ?out|timeout|failed to fetch|network|temporarily|unavailable|ECONN|502|503|504|520|522|524/i.test(m) || [408,429,500,502,503,504,520,522,524].indexOf(+st) >= 0;
+  }
+  async function leChatRetry(fn, tries){
+    tries = tries || 4;
+    var last;
+    for (var i = 0; i < tries; i++) {
+      try {
+        var r = await fn(i);
+        if (r && r.error) throw r.error;
+        return r;
+      } catch(e) {
+        last = e;
+        if (!leChatIsTransient(e) || i === tries - 1) break;
+        await new Promise(function(res){ setTimeout(res, 1500 * Math.pow(2, i) + Math.random() * 500); });
+      }
+    }
+    throw last;
+  }
+  function leChatUploadErrMsg(e){
+    var m = ((e && e.message) || '') + '';
+    if (leChatIsTransient(e)) return '\n(서버가 일시적으로 바쁩니다. 잠시 후 다시 시도해 주세요. 계속되면 Supabase 프로젝트의 DB 연결 수/상태(Dashboard > Reports)를 확인하세요)';
+    if (/bucket not found|not found/i.test(m)) return '\n(Supabase Storage에 chat-files 버킷이 있는지 확인하세요)';
+    if (/row-level security|policy|unauthorized|permission|403|401/i.test(m)) return '\n(chat-files 버킷의 업로드(INSERT) 정책을 확인하세요)';
+    return '';
+  }
+
   // 실제 업로드 로직 — 파일 선택(leChatFileSelected)과 앱 내 카메라 촬영(leChatCameraShot) 양쪽에서 공용으로 사용
   window.leChatUploadFile = async function(file, lockHash){
     if (!file || !supaClient) return;
@@ -5516,22 +5546,21 @@ window.getLeBoardClient = function(){
       const extMatch = file.name.match(/\.[a-zA-Z0-9]+$/);
       const ext = extMatch ? extMatch[0] : '';
       const path = Date.now() + '_' + Math.random().toString(36).slice(2,8) + ext;
-      const { error: upErr } = await supaClient.storage.from('chat-files').upload(path, file);
-      if (upErr) throw upErr;
+      await leChatRetry(function(i){ return supaClient.storage.from('chat-files').upload(path, file, { upsert: true }); });
       const { data: pub } = supaClient.storage.from('chat-files').getPublicUrl(path);
       const fileReceiver = leChatCurrentReceiver();
       leChatMarkPendingOwnMessage(leChatNickname, fileReceiver, '', file.name);
-      const { error: insErr } = await supaClient.from('chat_messages').insert({
+      const fileRow = {
         sender: leChatNickname,
         content: lockHash ? (LE_CHAT_LOCK_PREFIX + lockHash) : '',
         file_url: pub.publicUrl,
         file_name: file.name,
         receiver: fileReceiver,
         ...leChatExpiresExtra()
-      });
-      if (insErr) throw insErr;
+      };
+      await leChatRetry(function(){ return supaClient.from('chat_messages').insert(fileRow); });
     } catch(e) {
-      alert('파일 전송 실패: ' + (e.message || '') + '\n(Supabase Storage에 chat-files 버킷이 있는지 확인하세요)');
+      alert('파일 전송 실패: ' + (e.message || '') + leChatUploadErrMsg(e));
     } finally {
       progressEl.style.display = 'none';
     }
@@ -5861,21 +5890,20 @@ window.getLeBoardClient = function(){
       const extMatch = filename.match(/\.[a-zA-Z0-9]+$/);
       const ext = extMatch ? extMatch[0] : '';
       const path = Date.now() + '_' + Math.random().toString(36).slice(2,8) + ext;
-      const { error: upErr } = await supaClient.storage.from('chat-files').upload(path, blob, { contentType: blob.type || undefined });
-      if (upErr) throw upErr;
+      await leChatRetry(function(){ return supaClient.storage.from('chat-files').upload(path, blob, { contentType: blob.type || undefined, upsert: true }); });
       const { data: pub } = supaClient.storage.from('chat-files').getPublicUrl(path);
-      const { error: insErr } = await supaClient.from('chat_messages').insert({
+      const capRow = {
         sender: leChatNickname,
         content: '',
         file_url: pub.publicUrl,
         file_name: filename,
         receiver: leChatCurrentReceiver(),
         ...leChatExpiresExtra()
-      });
-      if (insErr) throw insErr;
+      };
+      await leChatRetry(function(){ return supaClient.from('chat_messages').insert(capRow); });
       return true;
     } catch(e) {
-      alert('캡처 전송 실패: ' + (e.message || '') + '\n(Supabase Storage에 chat-files 버킷이 있는지 확인하세요)');
+      alert('캡처 전송 실패: ' + (e.message || '') + leChatUploadErrMsg(e));
       return false;
     } finally {
       progressEl.style.display = 'none';
