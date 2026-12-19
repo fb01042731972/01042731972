@@ -3652,6 +3652,7 @@ window.getLeBoardClient = function(){
           leChatSubscribeReadState();
           leChatDataReady = true;
           leChatRecomputeUnread(); // 접속 안 한 동안 온 메시지도 서버 기준으로 안읽음 숫자 계산
+          setTimeout(function(){ try { if (window.leChatAutoPurgeOldFiles) window.leChatAutoPurgeOldFiles(); } catch(e) {} }, 8000); // 7일 지난 첨부파일 자동 정리
           if (leChatPendingAuto && leChatIsWatching()) { leChatPendingAuto = false; leChatOpenUnread(); }
           else leChatSeeThread();
         });
@@ -4962,6 +4963,85 @@ window.getLeBoardClient = function(){
     } finally {
       if (btn) btn.disabled = false;
     }
+  };
+
+  // ── 🧹 첨부파일 자동 정리: 7일 지난 채팅 첨부파일을 저장소에서 자동 삭제 (대화 글자는 남음) ──
+  //   · 채팅이 준비되면 자동 실행 (6시간에 한 번만). 스티커·프로필·통화영상 등 하위 폴더 파일은 건드리지 않음.
+  //   · 1단계: 7일 지난 첨부 메시지 → 파일 연결을 끊고 '삭제된 첨부파일' 안내문으로 바꾼 뒤 저장소 파일 삭제
+  //   · 2단계: 어느 메시지에도 안 붙은 채 8일 넘게 남은 찌꺼기 파일 삭제
+  const LE_CHAT_AUTO_KEEP_DAYS = 7;
+  const LE_CHAT_AUTO_PURGE_KEY = 'le_chat_auto_purge_at';
+  let leChatAutoPurgeBusy = false;
+  window.leChatAutoPurgeOldFiles = async function(force){
+    if (leChatAutoPurgeBusy || !supaClient || leChatIsGuest) return;
+    try { if (!force && Date.now() - Number(leSafeGet(LE_CHAT_AUTO_PURGE_KEY) || 0) < 6 * 3600 * 1000) return; } catch(e) {}
+    leChatAutoPurgeBusy = true;
+    try {
+      const DAY = 86400000;
+      const cutoff = new Date(Date.now() - LE_CHAT_AUTO_KEEP_DAYS * DAY).toISOString();
+      const orphanCutoff = new Date(Date.now() - (LE_CHAT_AUTO_KEEP_DAYS + 1) * DAY).toISOString();
+      const bucket = supaClient.storage.from('chat-files');
+      let changed = 0, removed = 0;
+      const failPaths = new Set();
+
+      // 1단계: 7일 지난 첨부 메시지 (한 번에 최대 500개, 나머지는 다음 실행 때)
+      const r = await supaClient.from('chat_messages').select('id,file_url,file_name,content,created_at')
+        .not('file_url', 'is', null).lt('created_at', cutoff).order('created_at', { ascending: true }).limit(500);
+      if (r.error) throw r.error;
+      const targets = [];
+      (r.data || []).forEach(function(m){
+        const path = leChatExtractStoragePath(m.file_url || '');
+        if (path && path.indexOf('/') === -1 && m.id != null) targets.push({ m: m, path: path });
+      });
+      const okPaths = [];
+      for (let i = 0; i < targets.length; i += 10) {
+        await Promise.all(targets.slice(i, i + 10).map(async function(t){
+          const m = t.m;
+          const wasLocked = typeof m.content === 'string' && m.content.indexOf(LE_CHAT_LOCK_PREFIX) === 0;
+          const base = (!wasLocked && m.content) ? (m.content + '\n') : '';
+          const note = base + '🗑 보관 기간(' + LE_CHAT_AUTO_KEEP_DAYS + '일)이 지나 삭제된 첨부파일' + (m.file_name ? (': ' + m.file_name) : '');
+          try {
+            const u = await supaClient.from('chat_messages').update({ file_url: null, content: note }).eq('id', m.id).select('id');
+            if (u.error || !u.data || !u.data.length) { failPaths.add(t.path); return; }
+            okPaths.push(t.path); changed++;
+            const ci = leChatMsgCache.findIndex(function(x){ return String(x.id) === String(m.id); });
+            if (ci !== -1) leChatMsgCache[ci] = Object.assign({}, leChatMsgCache[ci], { file_url: null, content: note });
+          } catch(e) { failPaths.add(t.path); }
+        }));
+      }
+      for (let i = 0; i < okPaths.length; i += 100) {
+        const rm = await bucket.remove(okPaths.slice(i, i + 100));
+        if (!rm.error) removed += (rm.data || []).length;
+      }
+
+      // 2단계: 메시지와 연결 안 된 채 오래 남은 루트 파일(업로드만 되고 전송 실패한 것 등)
+      const orphan = [];
+      for (let off = 0; off < 5000 && orphan.length < 500; off += 1000) {
+        const l = await bucket.list('', { limit: 1000, offset: off, sortBy: { column: 'created_at', order: 'asc' } });
+        if (l.error) break;
+        const items = l.data || [];
+        items.forEach(function(f){
+          if (f && f.id && f.name && f.created_at && f.created_at < orphanCutoff && !failPaths.has(f.name)) orphan.push(f.name);
+        });
+        if (items.length < 1000) break;
+      }
+      for (let i = 0; i < orphan.length && i < 500; i += 100) {
+        const rm = await bucket.remove(orphan.slice(i, i + 100));
+        if (!rm.error) removed += (rm.data || []).length;
+      }
+
+      leSafeSet(LE_CHAT_AUTO_PURGE_KEY, String(Date.now()));
+      if (changed) {
+        leChatRenderConvList();
+        if (leChatViewMode === 'thread' && leChatActiveConv !== null) leChatRenderThread(leChatActiveConv);
+      }
+      if (changed || removed) console.info('[leChat] 자동 정리: 메시지 ' + changed + '건 정리, 저장소 파일 ' + removed + '개 삭제');
+      // 아직 남은 게 있으면(500개 제한) 곧바로 이어서 한 번 더
+      if ((r.data || []).length >= 500 || orphan.length >= 500) { leChatAutoPurgeBusy = false; setTimeout(function(){ window.leChatAutoPurgeOldFiles(true); }, 3000); return; }
+    } catch(e) {
+      console.warn('[leChat] 자동 정리 실패(다음 접속 때 다시 시도)', e);
+    }
+    leChatAutoPurgeBusy = false;
   };
 
   // ── 관리자 전체 삭제: 모든 대화방(귓속말 포함)의 채팅 메시지를 전부 삭제 ──
