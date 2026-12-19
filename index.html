@@ -3834,6 +3834,7 @@ window.getLeBoardClient = function(){
           ]);
         } catch(ex) { r = { error: { message: String(ex && ex.message || ex) }, data: null }; }
         results.push(r);
+        if (r && r.error && /시간 초과/.test(String(r.error.message || ''))) break; // 서버가 응답이 없으면 나머지 조회도 기다리지 않고 바로 오류 표시
       }
       const okResults = results.filter(function(r){ return !r.error; });
       if (!okResults.length) throw results[0].error;
@@ -3849,8 +3850,10 @@ window.getLeBoardClient = function(){
       leChatMsgCache = data.slice().reverse().filter(leChatIsVisibleToMe); // 최신순으로 받았으므로 다시 시간순으로 뒤집기
       // [진단] 최근 글 50건 중 내 화면에 안 들어온 글이 있는지 확인 (원인 파악용)
       try {
-        const allR = await supaClient.from('chat_messages').select('id,sender,receiver,created_at,file_name')
-          .order('created_at', { ascending: false }).limit(50);
+        const allR = await Promise.race([
+          supaClient.from('chat_messages').select('id,sender,receiver,created_at,file_name').order('created_at', { ascending: false }).limit(50),
+          new Promise(function(res){ setTimeout(function(){ res({ error: { message: '진단 조회 시간 초과' }, data: null }); }, 8000); })
+        ]);
         const hidden = [];
         if (!allR.error) {
           (allR.data || []).forEach(function(m){ if (!byKey['id' + m.id]) hidden.push(m); });
