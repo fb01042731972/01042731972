@@ -4601,6 +4601,12 @@ window.getLeBoardClient = function(){
             '<span style="font-size:20px;">🔒</span>' +
             '<span style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px;">' + leChatEscape(msg.file_name || '보호된 파일') + '</span>' +
           '</div>';
+      } else if (/\.ljdoc$/i.test(msg.file_name || '')) {
+        bodyHtml =
+          '<div data-url="' + leChatAttrEscape(msg.file_url) + '" data-sender="' + leChatAttrEscape(msg.sender || '') + '" onclick="openChatDocDraft(this)" style="cursor:pointer;background:#fff;border:2px solid #059669;border-radius:10px;padding:10px 12px;max-width:210px;color:#065f46;">' +
+            '<div style="font-size:11px;word-break:break-all;color:#475569;">📝 ' + leChatEscape(msg.file_name) + '</div>' +
+            '<div style="font-size:13px;font-weight:800;margin-top:6px;">✏️ 눌러서 작성 화면에 열기</div>' +
+          '</div>';
       } else if (isImage) {
         // 카카오톡처럼 이미지 크기를 키우고, 가로/세로 어느 쪽이든 비율을 유지한 채 꽉 차게 표시
         bodyHtml =
@@ -5632,7 +5638,7 @@ window.getLeBoardClient = function(){
   window.leChatUploadErrMsg = leChatUploadErrMsg;
 
   // 실제 업로드 로직 — 파일 선택(leChatFileSelected)과 앱 내 카메라 촬영(leChatCameraShot) 양쪽에서 공용으로 사용
-  window.leChatUploadFile = async function(file, lockHash){
+  window.leChatUploadFile = async function(file, lockHash, toConv){
     if (!file || !supaClient) return;
     if (file.size > 50 * 1024 * 1024) {
       alert('파일 크기는 50MB 이하만 가능합니다. (' + file.name + ')');
@@ -5646,7 +5652,7 @@ window.getLeBoardClient = function(){
       const path = Date.now() + '_' + Math.random().toString(36).slice(2,8) + ext;
       await leChatRetry(function(i){ return supaClient.storage.from('chat-files').upload(path, file, { upsert: true }); });
       const { data: pub } = supaClient.storage.from('chat-files').getPublicUrl(path);
-      const fileReceiver = leChatCurrentReceiver();
+      const fileReceiver = (toConv === undefined) ? leChatCurrentReceiver() : (toConv || null);
       leChatMarkPendingOwnMessage(leChatNickname, fileReceiver, '', file.name);
       const fileRow = {
         sender: leChatNickname,
@@ -5657,12 +5663,94 @@ window.getLeBoardClient = function(){
         ...leChatExpiresExtra()
       };
       await leChatRetry(function(){ return supaClient.from('chat_messages').insert(fileRow); });
+      return true;
     } catch(e) {
       alert('파일 전송 실패: ' + (e.message || '') + leChatUploadErrMsg(e));
     } finally {
       progressEl.style.display = 'none';
     }
   };
+  // 📄 문서 PDF를 채팅으로 보내기 — 채팅창을 열고, 받는 사람을 고른 뒤 업로드
+  window.leChatShareDocFile = async function(makers, preferred){
+    const win = document.getElementById('leChatWindow');
+    if (win.style.display !== 'flex') window.leChatToggle(true);
+    // 채팅 서버 연결이 끝날 때까지 최대 15초 대기
+    for (let i = 0; i < 75 && !(supaClient && leChatNickname && leChatDataReady); i++) {
+      await new Promise(function(r){ setTimeout(r, 200); });
+    }
+    if (!(supaClient && leChatNickname && leChatDataReady)) {
+      alert('채팅이 아직 연결되지 않았습니다.\n채팅창에서 입장(이름 입력)과 인터넷 연결을 확인한 뒤 다시 눌러주세요.');
+      return;
+    }
+    const norm = function(v){ return String(v || '').trim().normalize('NFC'); };
+    const me = norm(leChatNickname);
+    const names = new Set();
+    leChatMsgCache.forEach(function(m){ const k = leChatConvKeyOf(m); if (k) names.add(k); });
+    (leChatOnlineNames || []).forEach(function(n){
+      const nn = norm(n);
+      if (nn && !(leChatIsGuest && leChatOnlineRoles[nn] === 'guest')) names.add(nn);
+    });
+    names.delete(me);
+
+    const old = document.getElementById('leDocSendPicker');
+    if (old) old.remove();
+    const back = document.createElement('div');
+    back.id = 'leDocSendPicker';
+    back.className = 'no-print';
+    back.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px';
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#fff;border-radius:12px;width:100%;max-width:340px;max-height:80vh;overflow:auto;padding:16px';
+    const head = document.createElement('div');
+    head.style.cssText = 'font-size:13px;color:#1e293b;margin-bottom:10px;word-break:break-all';
+    head.innerHTML = '<b style="font-size:15px">누구에게 보낼까요?</b>';
+    card.appendChild(head);
+    let mode = 'edit';
+    const modeBox = document.createElement('div');
+    modeBox.style.cssText = 'display:flex;gap:6px;margin-bottom:10px';
+    const modeBtns = {};
+    [['edit', '✏️ 수정할 수 있게'], ['pdf', '📄 PDF (보기용)']].forEach(function(m){
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = m[1];
+      modeBtns[m[0]] = b;
+      b.onclick = function(){ mode = m[0]; paint(); };
+      modeBox.appendChild(b);
+    });
+    function paint(){
+      Object.keys(modeBtns).forEach(function(k){
+        modeBtns[k].style.cssText = 'flex:1;padding:9px 4px;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;border:2px solid ' + (k === mode ? '#059669;background:#ecfdf5;color:#065f46' : '#e2e8f0;background:#fff;color:#64748b');
+      });
+    }
+    paint();
+    card.appendChild(modeBox);
+    function addBtn(label, style, onClick){
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = 'display:block;width:100%;text-align:left;padding:11px 12px;margin-bottom:6px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;font-size:14px;font-weight:700;cursor:pointer;color:#1e293b;' + style;
+      b.onclick = onClick;
+      card.appendChild(b);
+    }
+    async function sendTo(key){
+      back.remove();
+      let file;
+      try { file = await makers[mode](); }
+      catch (e) { alert('파일 만들기 실패: ' + (e.message || e)); return; }
+      window.leChatOpenConv(key);
+      const ok = await window.leChatUploadFile(file, '', key);
+      if (ok && typeof showToast === 'function') showToast((key || '전체') + ' 채팅방으로 보냈습니다.');
+    }
+    Array.from(names).sort(function(a, b){ return (b === preferred) - (a === preferred) || a.localeCompare(b, 'ko'); }).forEach(function(n){
+      const on = (leChatOnlineNames || []).some(function(x){ return norm(x) === n; });
+      addBtn((on ? '🟢 ' : '⚪ ') + n + (n === preferred ? '  ↩ 보내온 사람' : ''), '', function(){ sendTo(n); });
+    });
+    addBtn('📢 전체방 (모두에게 보임)', 'background:#fff7ed;border-color:#fed7aa;', function(){ sendTo(''); });
+    addBtn('취소', 'text-align:center;background:#fff;color:#64748b;margin-bottom:0;', function(){ back.remove(); });
+    back.appendChild(card);
+    back.onclick = function(e){ if (e.target === back) back.remove(); };
+    document.body.appendChild(back);
+  };
+
   // 여러 파일을 순서대로 업로드 (선택적으로 전체에 같은 비밀번호 부여)
   window.leChatUploadFiles = async function(fileList){
     const files = Array.prototype.slice.call(fileList || []);
@@ -8963,6 +9051,7 @@ window.getLeBoardClient = function(){
       <!-- 하단 등록 버튼 -->
       <div class="flex justify-end gap-2 pt-3 mt-2 border-t border-gray-200 no-print">
         <button onclick="addActiveDocToHistoryManually()" class="px-3 py-1.5 rounded text-sm font-bold" style="background:#4f46e5;color:#fff;border:none;cursor:pointer">🗂 거래내역으로 등록</button>
+        <button type="button" onclick="sendActiveDocToChat()" title="작성 중인 문서를 채팅창으로 보냅니다 (수정용 파일 또는 PDF)" class="px-3 py-1.5 rounded text-sm font-bold" style="background:#059669;color:#fff;border:none;cursor:pointer">💬 채팅으로 보내기</button>
       </div>
 
     </div>
@@ -9284,6 +9373,7 @@ window.getLeBoardClient = function(){
       <!-- 하단 등록 버튼 -->
       <div class="flex justify-end gap-2 pt-3 mt-2 border-t border-gray-200 no-print">
         <button onclick="addActiveDocToHistoryManually()" class="px-3 py-1.5 rounded text-sm font-bold" style="background:#4f46e5;color:#fff;border:none;cursor:pointer">🗂 거래내역으로 등록</button>
+        <button type="button" onclick="sendActiveDocToChat()" title="작성 중인 문서를 채팅창으로 보냅니다 (수정용 파일 또는 PDF)" class="px-3 py-1.5 rounded text-sm font-bold" style="background:#059669;color:#fff;border:none;cursor:pointer">💬 채팅으로 보내기</button>
       </div>
 
     </div>
@@ -9551,6 +9641,7 @@ window.getLeBoardClient = function(){
       <!-- 하단 등록 버튼 -->
       <div class="flex justify-end gap-2 pt-3 mt-2 border-t border-gray-200 no-print">
         <button onclick="addActiveDocToHistoryManually()" class="px-3 py-1.5 rounded text-sm font-bold" style="background:#4f46e5;color:#fff;border:none;cursor:pointer">🗂 거래내역으로 등록</button>
+        <button type="button" onclick="sendActiveDocToChat()" title="작성 중인 문서를 채팅창으로 보냅니다 (수정용 파일 또는 PDF)" class="px-3 py-1.5 rounded text-sm font-bold" style="background:#059669;color:#fff;border:none;cursor:pointer">💬 채팅으로 보내기</button>
       </div>
 
     </div>
@@ -29140,6 +29231,230 @@ function printDoc(type) {
   setTimeout(function(){ URL.revokeObjectURL(url); }, 5000);
 }
 function printActiveDoc() { printDoc(effectiveDocType()); }
+
+// ════════════════════════════════════════
+// 📄 견적서/발주서/거래명세표를 PDF 파일로 만들어 채팅으로 보내기 (외부 라이브러리 없음)
+// ════════════════════════════════════════
+async function docToCanvas(type) {
+  const W = 800;
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + W + 'px;background:#fff;font-family:"Malgun Gothic",dotum,sans-serif;line-height:normal;color:#111';
+  // 본 화면의 스타일이 섞이지 않도록 별도 영역(shadow)에서 크기를 잽니다
+  const root = box.attachShadow({mode:'open'});
+  const css = ':host{line-height:normal}*{box-sizing:border-box}.classic-doc{border:none!important;max-width:none!important;margin:0!important}';
+  root.innerHTML = '<style>' + css + '</style><div style="background:#fff">' + buildClassicDocHTML(type) + '</div>';
+  document.body.appendChild(box);
+  try {
+    const wrap = root.lastElementChild;
+    const imgs = Array.from(wrap.querySelectorAll('img'));
+    await Promise.all(imgs.map(img => img.complete ? null : new Promise(r => { img.onload = img.onerror = r; })));
+    // 도장·로고는 데이터 주소로 바꿔야 이미지 변환에 함께 담깁니다
+    imgs.forEach(img => {
+      if (!img.naturalWidth || img.src.startsWith('data:')) return;
+      try {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth; c.height = img.naturalHeight;
+        c.getContext('2d').drawImage(img, 0, 0);
+        img.src = c.toDataURL('image/png');
+      } catch (e) {}
+    });
+    const rect = wrap.getBoundingClientRect();
+    const H = Math.ceil(rect.height) + 2;
+    const scale = Math.min(2, 16000 / H);
+    // 여러 장일 때 표의 줄 중간이 잘리지 않도록 줄 끝 위치를 기억
+    const breaks = Array.from(wrap.querySelectorAll('tr')).map(tr => Math.round((tr.getBoundingClientRect().bottom - rect.top) * scale));
+
+    const holder = document.createElement('div');
+    holder.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+    holder.style.cssText = 'width:' + W + 'px;background:#fff;font-family:"Malgun Gothic",dotum,sans-serif;line-height:normal;color:#111';
+    const st = document.createElement('style'); st.textContent = css;
+    holder.appendChild(st);
+    holder.appendChild(wrap.cloneNode(true));
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><foreignObject x="0" y="0" width="100%" height="100%">' +
+      new XMLSerializer().serializeToString(holder) + '</foreignObject></svg>';
+    const img = new Image();
+    await new Promise((ok, fail) => {
+      img.onload = ok;
+      img.onerror = () => fail(new Error('문서를 이미지로 변환하지 못했습니다.'));
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    });
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(W * scale); cv.height = Math.round(H * scale);
+    const cx = cv.getContext('2d');
+    cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+    cx.drawImage(img, 0, 0, cv.width, cv.height);
+    return { canvas: cv, breaks: breaks };
+  } finally {
+    box.remove();
+  }
+}
+
+// 캔버스를 A4 PDF로 (길면 여러 장)
+function canvasToPdfBlob(canvas, breaks) {
+  const PW = 595.28, PH = 841.89, M = 20;
+  const ratio = (PW - M * 2) / canvas.width;
+  const maxH = Math.floor((PH - M * 2) / ratio);
+  const pages = [];
+  let y = 0;
+  while (y < canvas.height - 4) {
+    let h = Math.min(maxH, canvas.height - y);
+    if (y + h < canvas.height) {
+      const fit = breaks.filter(b => b > y + maxH * 0.5 && b <= y + maxH);
+      if (fit.length) h = Math.max.apply(null, fit) - y + 1;
+    }
+    const c = document.createElement('canvas');
+    c.width = canvas.width; c.height = h;
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+    const bin = atob(c.toDataURL('image/jpeg', 0.92).split(',')[1]);
+    const data = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
+    pages.push({ data: data, w: c.width, h: h });
+    y += h;
+  }
+  const enc = new TextEncoder();
+  const parts = [], offsets = [];
+  let len = 0, n = 0;
+  const put = v => { const b = typeof v === 'string' ? enc.encode(v) : v; parts.push(b); len += b.length; };
+  const obj = (id, body, stream) => {
+    offsets[id] = len; n = Math.max(n, id);
+    put(id + ' 0 obj\n' + body + '\n');
+    if (stream) { put('stream\n'); put(stream); put('\nendstream\n'); }
+    put('endobj\n');
+  };
+  put('%PDF-1.4\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Count ' + pages.length + ' /Kids [' + pages.map((p, i) => (3 + i * 3) + ' 0 R').join(' ') + '] >>');
+  pages.forEach((p, i) => {
+    const id = 3 + i * 3;
+    const dw = PW - M * 2, dh = p.h * ratio;
+    const content = 'q ' + dw.toFixed(2) + ' 0 0 ' + dh.toFixed(2) + ' ' + M + ' ' + (PH - M - dh).toFixed(2) + ' cm /Im0 Do Q';
+    obj(id, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /XObject << /Im0 ' + (id + 2) + ' 0 R >> >> /Contents ' + (id + 1) + ' 0 R >>');
+    obj(id + 1, '<< /Length ' + content.length + ' >>', content);
+    obj(id + 2, '<< /Type /XObject /Subtype /Image /Width ' + p.w + ' /Height ' + p.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + p.data.length + ' >>', p.data);
+  });
+  const xref = len;
+  put('xref\n0 ' + (n + 1) + '\n0000000000 65535 f \n');
+  for (let i = 1; i <= n; i++) put(String(offsets[i]).padStart(10, '0') + ' 00000 n \n');
+  put('trailer\n<< /Size ' + (n + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF');
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+// 작성 중인 문서를 "수정 가능한 파일"(.ljdoc)로
+function makeDocDraftFile(type) {
+  forceSaveNow(type);
+  const data = {
+    kind: 'lj-doc-draft', v: 1, type: type,
+    rows: getDocConfig(type).rows,
+    fields: collectSectionFields(getDocSectionId(type))
+  };
+  return new File([JSON.stringify(data)], '작성중_' + getDocPrintFileName(type) + '.ljdoc', { type: 'application/json' });
+}
+
+async function makeDocPdfFile(type) {
+  forceSaveNow(type);
+  // 인쇄할 때와 똑같이, 견적서를 PDF로 내보내면 거래내역에 '대기'로 저장
+  if (type === 'quote') { try { registerQuotePendingOnIssue(false); } catch (e) { console.error(e); } }
+  showToast('PDF 파일을 만드는 중입니다…');
+  const r = await docToCanvas(type);
+  return new File([canvasToPdfBlob(r.canvas, r.breaks)], getDocPrintFileName(type) + '.pdf', { type: 'application/pdf' });
+}
+
+let docDraftFrom = {};   // 문서 종류별: 채팅으로 받아 연 경우, 보내온 사람
+let docSendBusy = false;
+async function sendActiveDocToChat() {
+  if (docSendBusy) return;
+  const type = effectiveDocType();
+  if (!getDocSectionId(type)) { showToast('견적서/발주서/거래명세표 화면에서 눌러주세요.'); return; }
+  if (typeof window.leChatShareDocFile !== 'function') { alert('채팅 기능을 불러오지 못했습니다.'); return; }
+  docSendBusy = true;
+  try {
+    await window.leChatShareDocFile({
+      edit: async () => makeDocDraftFile(type),
+      pdf: () => makeDocPdfFile(type)
+    }, docDraftFrom[type]);
+  } finally {
+    docSendBusy = false;
+  }
+}
+
+// 받은 파일 내용을 작성 화면에 넣기
+function applyDocDraft(data) {
+  const type = data.type;
+  const rows = data.rows.filter(r => r && typeof r === 'object').map(r => {
+    const o = Object.assign({}, r);
+    ['qty', 'price'].forEach(k => { if (k in o && o[k] !== '') o[k] = Number(o[k]) || 0; });
+    if ('checked' in o) o.checked = !!o.checked;
+    return o;
+  });
+  if (type === 'quote') quoteRows = rows;
+  else if (type === 'order') orderRows = rows;
+  else statementRows = rows;
+  const section = document.getElementById(getDocSectionId(type));
+  Object.keys(data.fields || {}).forEach(id => {
+    const el = document.getElementById(id);
+    if (!el || !section.contains(el) || el.type === 'file') return;
+    if (el.type === 'checkbox') el.checked = !!data.fields[id]; else el.value = data.fields[id];
+  });
+  if (type === 'quote') renderQuoteTable();
+  else if (type === 'order') renderOrderTable();
+  else renderStatementTable();
+  switchDocType(type);
+  forceSaveNow(type);
+}
+
+async function openChatDocDraft(el) {
+  let data;
+  try {
+    const res = await fetch(el.dataset.url);
+    if (!res.ok) throw new Error('내려받기 실패 ' + res.status);
+    data = await res.json();
+    if (!data || data.kind !== 'lj-doc-draft' || !['quote', 'order', 'statement'].includes(data.type) || !Array.isArray(data.rows)) throw new Error('작성중 문서 파일이 아닙니다.');
+  } catch (e) {
+    alert('파일을 열지 못했습니다. (보관 기간이 지났거나 인터넷 연결 문제일 수 있습니다)\n' + (e.message || e));
+    return;
+  }
+  const type = data.type;
+  const label = docLabelOf(type);
+  if (!confirm('받은 ' + label + '를 작성 화면에 엽니다.\n지금 작성 중인 ' + label + ' 내용은 바뀝니다. (바로 되돌리기 가능)\n계속할까요?')) return;
+  forceSaveNow(type);
+  const before = {
+    type: type,
+    rows: JSON.parse(JSON.stringify(getDocConfig(type).rows)),
+    fields: collectSectionFields(getDocSectionId(type)),
+    editId: historyEditRecordId[type], autoId: historyAutosaveRecordId[type], from: docDraftFrom[type]
+  };
+  historyEditRecordId[type] = null;
+  historyAutosaveRecordId[type] = null;
+  applyDocDraft(data);
+  docDraftFrom[type] = String(el.dataset.sender || '').trim().normalize('NFC');
+  const win = document.getElementById('leChatWindow');
+  if (win && win.style.display === 'flex') window.leChatToggle();   // 채팅창을 접어 작성 화면이 보이게
+  showDraftUndo(before);
+  showToast('받은 ' + label + '를 열었습니다. 고친 뒤 "채팅으로 보내기"를 누르세요.');
+}
+
+function showDraftUndo(before) {
+  const old = document.getElementById('ljDraftUndo');
+  if (old) old.remove();
+  const b = document.createElement('button');
+  b.id = 'ljDraftUndo';
+  b.type = 'button';
+  b.className = 'no-print';
+  b.textContent = '↩ 열기 전 내용으로 되돌리기';
+  b.style.cssText = 'background:#1e293b;color:#fff;border:none;padding:6px 12px;border-radius:4px;font-size:14px;font-weight:700;cursor:pointer';
+  b.onclick = function () {
+    if (!confirm('받은 파일을 열기 전 내용으로 되돌릴까요?')) return;
+    historyEditRecordId[before.type] = before.editId;
+    historyAutosaveRecordId[before.type] = before.autoId;
+    docDraftFrom[before.type] = before.from;
+    applyDocDraft(before);
+    b.remove();
+  };
+  const sendBtn = document.querySelector('#' + getDocSectionId(before.type) + ' button[onclick="sendActiveDocToChat()"]');
+  sendBtn.parentNode.insertBefore(b, sendBtn.parentNode.firstChild);
+}
 
 // ════════════════════════════════════════
 // 서식(양식) 그대로 복사 — 첨부 이미지 스타일의 표를 그대로
