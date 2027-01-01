@@ -10023,7 +10023,7 @@ window.getLeBoardClient = function(){
 <div id="personalCalModal" class="hidden no-print" style="position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1200;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this) closePersonalCalendar()">
   <div style="background:#fff;border-radius:10px;max-width:1120px;width:96vw;max-height:96vh;overflow-y:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.25)">
     <div class="flex justify-between items-center mb-3">
-      <div class="text-sm font-bold text-gray-800">📅 일정 관리 <span class="text-xs font-normal text-gray-400">— 전 직원 공용 일정 · 글/링크만 등록 · 수정은 작성자 본인 · 삭제는 작성 시 정한 비밀번호 또는 관리자 · 일정 날짜에서 2년이 지나면 하나씩 자동 삭제 · 저장보호 v2</span></div>
+      <div class="text-sm font-bold text-gray-800">📅 일정 관리 <span class="text-xs font-normal text-gray-400">— 전 직원 공용 일정 · 글/링크만 등록 · 수정은 작성자 본인 · 삭제는 작성 시 정한 비밀번호 또는 관리자 · 일정 날짜에서 2년이 지나면 하나씩 자동 삭제 · 저장보호 v3</span></div>
       <button onclick="closePersonalCalendar()" style="border:none;background:none;font-size:20px;color:#9ca3af;cursor:pointer;line-height:1">✕</button>
     </div>
 
@@ -26349,7 +26349,7 @@ async function registerQuickIntakeShippingSchedule(opts) {
     // 진행현황 게시판 전화번호 조회용: 번호 자체는 올리지 않고, 서버가 비밀 값을 섞어 해시로만 저장합니다.
     if (tel) {
       try {
-        const _c = _calClient();
+        const _c = window.getLeBoardClient && window.getLeBoardClient(); // 전화번호 조회는 진행현황 서버 그대로
         if (_c) [_qisOrderId, _qisShipId].filter(Boolean).forEach(function (id) {
           _c.rpc('prog_tel_register', { p_id: id, p_tel: tel }).then(function (r) { if (r && r.error) console.warn('전화번호 조회 등록 실패:', r.error); });
         });
@@ -30937,10 +30937,9 @@ function _calPlainFetch(input, init) {
 function _calClient() {
   try {
     if (!window.supabase || !window.supabase.createClient) return null;
-    // 잘 동작하는 공용 게시판과 똑같은 연결을 우선 사용
-    if (window.getLeBoardClient) { const bc = window.getLeBoardClient(); if (bc) return bc; }
+    // 일정은 채팅용 프로젝트(서울)를 사용
     if (!window._leCalClient) {
-      window._leCalClient = window.supabase.createClient('https://yzgmqbnrsylxrwokrjii.supabase.co', 'sb_publishable_s-xgGybt-6N5RLqn_8r6Bw_nRF5yIHG', {
+      window._leCalClient = window.supabase.createClient(LE_CHAT_CONFIG.supabaseUrl, LE_CHAT_CONFIG.supabaseAnonKey, {
         auth: { storageKey: 'le-cal-auth', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
         global: { fetch: _calPlainFetch }
       });
@@ -31092,7 +31091,7 @@ function _calApplyChanges(ins, upd, del) {
       if (adminDel.length) {
         const ids = adminDel.map(x => x.id);
         const r = _calAdminMaster
-          ? await c.rpc('cal_delete_admin', { p_ids: ids, p_hash: CAL_MASTER_HASH })
+          ? await c.rpc('cal_delete_admin', { p_ids: ids, p_hash: _calAdminPin })
           : await c.rpc('cal_delete_many', { p_ids: ids, p_pin: _calAdminPin });
         if (r.error || r.data === false) { fail = true; _calAdminPin = ''; _calAdminMaster = false; console.error(r.error); alert('관리자 삭제 실패\n' + (r.error ? ((r.error.code || '') + ' ' + (r.error.message || '') + '\n\n→ cal_delete_admin.sql 을 Supabase SQL Editor에서 실행했는지 확인하세요.') : '서버가 비밀번호를 거부했습니다.')); }
       }
@@ -31134,7 +31133,6 @@ async function calRefreshShared() {
 }
 async function calAdminGate() {
   if (_calAdminPin) return true;
-  if (window.jinjooAutoAdmin) { _calSetAdmin('admin', true); return true; }
   const pw = prompt('남이 작성한 일정 삭제는 관리자만 가능합니다. 관리자 비밀번호를 입력하세요.');
   if (pw === null) return false;
   const h = await window.jinjooSha256Hex(pw);
