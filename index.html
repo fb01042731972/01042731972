@@ -10023,7 +10023,7 @@ window.getLeBoardClient = function(){
 <div id="personalCalModal" class="hidden no-print" style="position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1200;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this) closePersonalCalendar()">
   <div style="background:#fff;border-radius:10px;max-width:1120px;width:96vw;max-height:96vh;overflow-y:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.25)">
     <div class="flex justify-between items-center mb-3">
-      <div class="text-sm font-bold text-gray-800">📅 일정 관리 <span class="text-xs font-normal text-gray-400">— 전 직원 공용 일정 · 글/링크만 등록 · 수정은 작성자 본인 · 삭제는 작성 시 정한 비밀번호 또는 관리자 · 일정 날짜에서 2년이 지나면 하나씩 자동 삭제</span></div>
+      <div class="text-sm font-bold text-gray-800">📅 일정 관리 <span class="text-xs font-normal text-gray-400">— 전 직원 공용 일정 · 글/링크만 등록 · 수정은 작성자 본인 · 삭제는 작성 시 정한 비밀번호 또는 관리자 · 일정 날짜에서 2년이 지나면 하나씩 자동 삭제 · 저장보호 v2</span></div>
       <button onclick="closePersonalCalendar()" style="border:none;background:none;font-size:20px;color:#9ca3af;cursor:pointer;line-height:1">✕</button>
     </div>
 
@@ -30967,13 +30967,51 @@ function _calEvToRow(ev) {
     if (keep.length !== all.length) localStorage.setItem(K_PERSONAL_SCHEDULE, JSON.stringify(keep));
   } catch (e) { console.error(e); }
 })();
+// 📮 서버 저장에 실패한 일정 대기함: PC에 보관해 계속 보여주고, 연결될 때 다시 올림
+const K_CAL_PENDING = 'CAL_PENDING_V1';
+let _calPendingError = '';
+let _calFlushing = false;
+function _calReadPending() { try { const v = JSON.parse(localStorage.getItem(K_CAL_PENDING)); return Array.isArray(v) ? v : []; } catch(e) { return []; } }
+function _calWritePending(list) {
+  try { localStorage.setItem(K_CAL_PENDING, JSON.stringify(list)); }
+  catch(e) { alert('⚠️ 이 PC 저장 공간이 부족해 일정을 보관하지 못했습니다. 일정 내용을 따로 적어 두세요.'); }
+}
+function _calErrText(e) { return e ? ((e.code || '') + ' ' + (e.message || String(e))).trim() : '서버에 연결되지 않음'; }
+// 보내기 전에 먼저 PC에 보관. 서버에서 다시 읽혀 확인된 뒤에만 지움
+function _calHold(events, pwMap) {
+  const map = new Map(_calReadPending().map(e => [e.id, e]));
+  events.forEach(e => map.set(e.id, Object.assign({}, e, pwMap[e.id] ? { pendDelHash: pwMap[e.id] } : {})));
+  _calWritePending(Array.from(map.values()));
+}
+function _calStash(events, pwMap, err) {
+  _calPendingError = _calErrText(err);
+  _calHold(events, pwMap);
+  const ids = new Set(events.map(e => e.id));
+  _calCache = _calCache.filter(x => !ids.has(x.id));
+  alert('⚠️ 서버에 저장하지 못했습니다. 일정은 이 PC에 보관했고 자동으로 다시 올립니다.\n다른 PC에는 아직 보이지 않습니다.\n\n오류: ' + _calPendingError);
+}
+async function _calFlushPending(c) {
+  if (_calFlushing || !_calMyHash || !_calReadPending().length) return;
+  _calFlushing = true;
+  try {
+    for (const e of _calReadPending()) {
+      const row = Object.assign(_calEvToRow(e), { author: e.author || '', owner_hash: e.ownerHash || _calMyHash });
+      if (e.pendDelHash) row.del_hash = e.pendDelHash;
+      const r = await c.from(CAL_SHARED_TABLE).insert([row]);
+      if (r.error && r.error.code !== '23505') _calPendingError = _calErrText(r.error);
+    }
+  } catch (err) { _calPendingError = _calErrText(err); }
+  finally { _calFlushing = false; }
+}
 function calCanEdit(ev) { return !ev || _calLocalOnly(ev) || (!!_calMyHash && ev.ownerHash === _calMyHash); }
 
 function loadPersonalSchedule() {
   const alarms = _calReadAlarmMap();
   const shared = _calCache.map(e => Object.assign({ alarm: false, alarmFired: false, snoozeUntil: null }, e, alarms[e.id] || {}));
   const local = _calReadLocal().filter(e => e && _calLocalOnly(e));
-  return shared.concat(local).map(e => Object.assign({}, e));
+  const cached = new Set(_calCache.map(e => e.id));
+  const pending = _calReadPending().filter(e => !cached.has(e.id)).map(e => Object.assign({}, e, alarms[e.id] || {}));
+  return shared.concat(local, pending).map(e => Object.assign({}, e));
 }
 function savePersonalSchedule(list) {
   list = Array.isArray(list) ? list : [];
@@ -30986,7 +31024,9 @@ function savePersonalSchedule(list) {
   list.forEach(e => { if (!_calLocalOnly(e) && (e.alarm || e.alarmFired || e.snoozeUntil)) am[e.id] = { alarm: !!e.alarm, alarmFired: !!e.alarmFired, snoozeUntil: e.snoozeUntil || null }; });
   try { localStorage.setItem(K_CAL_ALARM_LOCAL, JSON.stringify(am)); } catch(e) {}
   // 공용 일정 변경분만 서버로
-  const shared = list.filter(e => !_calLocalOnly(e));
+  const pendingIds = new Set(_calReadPending().map(e => e.id).filter(id => !sharedIds.has(id)));
+  if (pendingIds.size) _calWritePending(list.filter(e => pendingIds.has(e.id)));
+  const shared = list.filter(e => !_calLocalOnly(e) && !pendingIds.has(e.id));
   const oldMap = new Map(_calCache.map(e => [e.id, e]));
   const newIds = new Set(shared.map(e => e.id));
   const ins = [], upd = [], del = [];
@@ -31014,21 +31054,25 @@ function _calApplyChanges(ins, upd, del) {
   ins.forEach(e => { e.author = author; e.ownerHash = _calMyHash; e.createdAt = new Date().toISOString(); _calCache.push(Object.assign({}, e)); });
   okUpd.forEach(e => { const i = _calCache.findIndex(x => x.id === e.id); if (i > -1) _calCache[i] = Object.assign({}, _calCache[i], e); });
   okDel.forEach(o => { _calCache = _calCache.filter(x => x.id !== o.id); });
+  if (ins.length) _calHold(ins, {});
   if (denied.length) showToast('⚠️ ' + denied[0] + ' 가능합니다.');
   (async () => {
     const c = _calClient();
-    if (!c) { showToast('⚠️ 서버에 연결되지 않아 공용 일정에 반영하지 못했습니다.'); return; }
-    let fail = false;
+    if (!c) { if (ins.length) _calStash(ins, {}, null); showToast('⚠️ 서버에 연결되지 않아 공용 일정에 반영하지 못했습니다.'); return; }
+    let fail = false, insDone = false;
+    const pwHashes = {};
     try {
       if (ins.length) {
         const rows = [];
         for (const e of ins) {
           const row = Object.assign(_calEvToRow(e), { author: e.author, owner_hash: _calMyHash });
-          if (_newPws[e.id]) row.del_hash = await window.jinjooSha256Hex(_newPws[e.id]);
+          if (_newPws[e.id]) row.del_hash = pwHashes[e.id] = await window.jinjooSha256Hex(_newPws[e.id]);
           rows.push(row);
         }
+        _calHold(ins, pwHashes);
         const r = await c.from(CAL_SHARED_TABLE).insert(rows);
-        if (r.error) { fail = true; console.error(r.error); }
+        if (r.error && r.error.code !== '23505') { fail = true; console.error(r.error); _calStash(ins, pwHashes, r.error); }
+        insDone = true;
       }
       for (const e of okUpd) {
         const p = _calEvToRow(e);
@@ -31052,7 +31096,7 @@ function _calApplyChanges(ins, upd, del) {
           : await c.rpc('cal_delete_many', { p_ids: ids, p_pin: _calAdminPin });
         if (r.error || r.data === false) { fail = true; _calAdminPin = ''; _calAdminMaster = false; console.error(r.error); alert('관리자 삭제 실패\n' + (r.error ? ((r.error.code || '') + ' ' + (r.error.message || '') + '\n\n→ cal_delete_admin.sql 을 Supabase SQL Editor에서 실행했는지 확인하세요.') : '서버가 비밀번호를 거부했습니다.')); }
       }
-    } catch (err) { fail = true; console.error(err); }
+    } catch (err) { fail = true; console.error(err); if (ins.length && !insDone) _calStash(ins, pwHashes, err); }
     if (fail) showToast('⚠️ 공용 일정 저장에 실패해 서버 내용으로 다시 불러옵니다.');
     calRefreshShared();
   })();
@@ -31066,6 +31110,7 @@ function _calSetStatus(ok, msg) {
 async function calRefreshShared() {
   const c = _calClient();
   if (!c) { _calSetStatus(false, '⚠️ 서버 연결 준비가 안 됐습니다. 인터넷 연결을 확인하고 새로고침(Ctrl+F5)하세요.'); return; }
+  await _calFlushPending(c);
   let r;
   try { r = await c.from(CAL_SHARED_TABLE).select('*').order('date', { ascending: true }); }
   catch (err) { r = { error: { message: String(err && err.message || err) } }; }
@@ -31076,7 +31121,11 @@ async function calRefreshShared() {
     return;
   }
   _calCache = (r.data || []).map(_calRowToEv);
-  _calSetStatus(true, '✅ 공용 일정 연결됨 · 전체 ' + _calCache.length + '건');
+  const onServer = new Set(_calCache.map(e => e.id));
+  _calWritePending(_calReadPending().filter(e => !onServer.has(e.id)));
+  const waiting = _calReadPending().length;
+  if (waiting) _calSetStatus(false, '⚠️ 서버에 못 올린 일정 ' + waiting + '건 (이 PC에 보관 중)' + (_calPendingError ? ' · 오류: ' + _calPendingError : ''));
+  else _calSetStatus(true, '✅ 공용 일정 연결됨 · 전체 ' + _calCache.length + '건');
   try {
     const open = id => { const m = document.getElementById(id); return m && !m.classList.contains('hidden'); };
     if (open('personalCalModal')) renderPersonalCalendar(); else if (typeof updateCalendarBadge === 'function') updateCalendarBadge();
