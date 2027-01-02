@@ -4976,7 +4976,8 @@ window.getLeBoardClient = function(){
   //   · 1단계: 7일 지난 첨부 메시지 → 파일 연결을 끊고 '삭제된 첨부파일' 안내문으로 바꾼 뒤 저장소 파일 삭제
   //   · 2단계: 어느 메시지에도 안 붙은 채 8일 넘게 남은 찌꺼기 파일 삭제
   const LE_CHAT_AUTO_KEEP_DAYS = 7;
-  const LE_CHAT_AUTO_PURGE_KEY = 'le_chat_auto_purge_at';
+  const LE_CHAT_AUTO_PURGE_KEY = 'le_chat_auto_purge_at_v2';
+  const LE_CHAT_FILE_CAP = 700 * 1024 * 1024; // 첨부파일 용량 상한 (저장소 1GB 중 여유분 남김)
   let leChatAutoPurgeBusy = false;
   window.leChatAutoPurgeOldFiles = async function(force){
     if (leChatAutoPurgeBusy || !supaClient || leChatIsGuest) return;
@@ -5008,7 +5009,7 @@ window.getLeBoardClient = function(){
           const note = base + '🗑 보관 기간(' + LE_CHAT_AUTO_KEEP_DAYS + '일)이 지나 삭제된 첨부파일' + (m.file_name ? (': ' + m.file_name) : '');
           try {
             const u = await supaClient.from('chat_messages').update({ file_url: null, content: note }).eq('id', m.id).select('id');
-            if (u.error || !u.data || !u.data.length) { failPaths.add(t.path); return; }
+            if (u.error || !u.data || !u.data.length) { okPaths.push(t.path); return; } // 메시지 수정이 안 돼도 파일은 지움
             okPaths.push(t.path); changed++;
             const ci = leChatMsgCache.findIndex(function(x){ return String(x.id) === String(m.id); });
             if (ci !== -1) leChatMsgCache[ci] = Object.assign({}, leChatMsgCache[ci], { file_url: null, content: note });
@@ -5033,6 +5034,24 @@ window.getLeBoardClient = function(){
       }
       for (let i = 0; i < orphan.length && i < 500; i += 100) {
         const rm = await bucket.remove(orphan.slice(i, i + 100));
+        if (!rm.error) removed += (rm.data || []).length;
+      }
+
+      // 3단계: 첨부파일이 700MB를 넘으면 7일이 안 됐어도 오래된 것부터 삭제
+      const files = [];
+      for (let off = 0; off < 20000; off += 1000) {
+        const l = await bucket.list('', { limit: 1000, offset: off, sortBy: { column: 'created_at', order: 'asc' } });
+        if (l.error || !l.data) break;
+        l.data.forEach(function(f){ if (f && f.id) files.push(f); });
+        if (l.data.length < 1000) break;
+      }
+      const sizeOf = function(f){ return Number(f.metadata && f.metadata.size) || 0; };
+      let total = files.reduce(function(s, f){ return s + sizeOf(f); }, 0);
+      const over = [];
+      files.sort(function(a, b){ return String(a.created_at).localeCompare(String(b.created_at)); });
+      for (let i = 0; i < files.length && total > LE_CHAT_FILE_CAP; i++) { over.push(files[i].name); total -= sizeOf(files[i]); }
+      for (let i = 0; i < over.length; i += 100) {
+        const rm = await bucket.remove(over.slice(i, i + 100));
         if (!rm.error) removed += (rm.data || []).length;
       }
 
@@ -10023,7 +10042,7 @@ window.getLeBoardClient = function(){
 <div id="personalCalModal" class="hidden no-print" style="position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1200;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this) closePersonalCalendar()">
   <div style="background:#fff;border-radius:10px;max-width:1120px;width:96vw;max-height:96vh;overflow-y:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.25)">
     <div class="flex justify-between items-center mb-3">
-      <div class="text-sm font-bold text-gray-800">📅 일정 관리 <span class="text-xs font-normal text-gray-400">— 전 직원 공용 일정 · 글/링크만 등록 · 수정은 작성자 본인 · 삭제는 작성 시 정한 비밀번호 또는 관리자 · 일정 날짜에서 2년이 지나면 하나씩 자동 삭제 · 저장보호 v6</span></div>
+      <div class="text-sm font-bold text-gray-800">📅 일정 관리 <span class="text-xs font-normal text-gray-400">— 전 직원 공용 일정 · 글/링크만 등록 · 수정은 작성자 본인 · 삭제는 작성 시 정한 비밀번호 또는 관리자 · 일정 날짜에서 2년이 지나면 하나씩 자동 삭제 · 저장보호 v7</span></div>
       <button onclick="closePersonalCalendar()" style="border:none;background:none;font-size:20px;color:#9ca3af;cursor:pointer;line-height:1">✕</button>
     </div>
 
