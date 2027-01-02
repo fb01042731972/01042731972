@@ -10023,7 +10023,7 @@ window.getLeBoardClient = function(){
 <div id="personalCalModal" class="hidden no-print" style="position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1200;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this) closePersonalCalendar()">
   <div style="background:#fff;border-radius:10px;max-width:1120px;width:96vw;max-height:96vh;overflow-y:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.25)">
     <div class="flex justify-between items-center mb-3">
-      <div class="text-sm font-bold text-gray-800">📅 일정 관리 <span class="text-xs font-normal text-gray-400">— 전 직원 공용 일정 · 글/링크만 등록 · 수정은 작성자 본인 · 삭제는 작성 시 정한 비밀번호 또는 관리자 · 일정 날짜에서 2년이 지나면 하나씩 자동 삭제 · 저장보호 v5</span></div>
+      <div class="text-sm font-bold text-gray-800">📅 일정 관리 <span class="text-xs font-normal text-gray-400">— 전 직원 공용 일정 · 글/링크만 등록 · 수정은 작성자 본인 · 삭제는 작성 시 정한 비밀번호 또는 관리자 · 일정 날짜에서 2년이 지나면 하나씩 자동 삭제 · 저장보호 v6</span></div>
       <button onclick="closePersonalCalendar()" style="border:none;background:none;font-size:20px;color:#9ca3af;cursor:pointer;line-height:1">✕</button>
     </div>
 
@@ -31002,7 +31002,26 @@ async function _calFlushPending(c) {
   } catch (err) { _calPendingError = _calErrText(err); }
   finally { _calFlushing = false; }
 }
-function calCanEdit(ev) { return !ev || _calLocalOnly(ev) || (!!_calMyHash && ev.ownerHash === _calMyHash); }
+// 🗄 내가 작성한 일정의 PC 보관본: 서버에서 오래되어 지워져도 이 PC에는 계속 남아 보임
+const K_CAL_ARCHIVE = 'CAL_ARCHIVE_V1';
+let _calArchiveShown = new Set();
+function _calReadArchive() { try { const v = JSON.parse(localStorage.getItem(K_CAL_ARCHIVE)); return Array.isArray(v) ? v : []; } catch(e) { return []; } }
+function _calWriteArchive(list) { try { localStorage.setItem(K_CAL_ARCHIVE, JSON.stringify(list)); } catch(e) { showToast('⚠️ 이 PC 저장 공간이 부족해 일정을 보관하지 못했습니다.'); } }
+function _calUpdateArchive() {
+  const map = new Map(_calReadArchive().map(e => [e.id, e]));
+  const onServer = new Set(_calCache.map(e => e.id));
+  const d = new Date(); d.setFullYear(d.getFullYear() - 2);
+  const limit = d.toISOString().slice(0, 10);
+  const oldest = _calCache.reduce((m, e) => (!m || e.date < m) ? e.date : m, '');
+  // 서버에서 사라졌는데 자동 삭제 대상이 아니면 사람이 지운 것이므로 보관본도 지움
+  map.forEach((e, id) => {
+    const pruned = (e.endDate || e.date) < limit || (_calCache.length >= 4990 && e.date <= oldest);
+    if (!onServer.has(id) && !pruned) map.delete(id);
+  });
+  _calCache.forEach(e => { if (_calMyHash && e.ownerHash === _calMyHash) map.set(e.id, e); });
+  _calWriteArchive(Array.from(map.values()));
+}
+function calCanEdit(ev) { if (ev && _calArchiveShown.has(ev.id)) return true; return !ev || _calLocalOnly(ev) || (!!_calMyHash && ev.ownerHash === _calMyHash); }
 
 function loadPersonalSchedule() {
   const alarms = _calReadAlarmMap();
@@ -31010,10 +31029,19 @@ function loadPersonalSchedule() {
   const local = _calReadLocal().filter(e => e && _calLocalOnly(e));
   const cached = new Set(_calCache.map(e => e.id));
   const pending = _calReadPending().filter(e => !cached.has(e.id)).map(e => Object.assign({}, e, alarms[e.id] || {}));
-  return shared.concat(local, pending).map(e => Object.assign({}, e));
+  const taken = new Set(shared.concat(local, pending).map(e => e.id));
+  const kept = _calReadArchive().filter(e => !taken.has(e.id));
+  _calArchiveShown = new Set(kept.map(e => e.id));
+  return shared.concat(local, pending, kept).map(e => Object.assign({}, e));
 }
 function savePersonalSchedule(list) {
   list = Array.isArray(list) ? list : [];
+  // 보관본은 PC 안에서만 고치고 지움 (서버로 다시 올리지 않음)
+  const shown = _calArchiveShown;
+  if (shown.size) {
+    _calWriteArchive(_calReadArchive().filter(e => !shown.has(e.id)).concat(list.filter(e => shown.has(e.id))));
+    list = list.filter(e => !shown.has(e.id));
+  }
   const sharedIds = new Set(_calCache.map(e => e.id));
   // 이 PC 전용 일정 + 아직 공용으로 올리지 않은 예전 일정은 localStorage에 그대로 보존
   const legacy = _calReadLocal().filter(e => e && !_calLocalOnly(e) && !sharedIds.has(e.id));
@@ -31111,7 +31139,16 @@ async function calRefreshShared() {
   if (!c) { _calSetStatus(false, '⚠️ 서버 연결 준비가 안 됐습니다. 인터넷 연결을 확인하고 새로고침(Ctrl+F5)하세요.'); return; }
   await _calFlushPending(c);
   let r;
-  try { r = await c.from(CAL_SHARED_TABLE).select('*').order('date', { ascending: true }); }
+  try {
+    // 서버는 한 번에 1,000건까지만 주므로 나눠서 모두 받음
+    let all = [];
+    for (let from = 0; ; from += 1000) {
+      r = await c.from(CAL_SHARED_TABLE).select('*').order('date', { ascending: true }).order('id', { ascending: true }).range(from, from + 999);
+      if (r.error) break;
+      all = all.concat(r.data || []);
+      if ((r.data || []).length < 1000) { r = { data: all }; break; }
+    }
+  }
   catch (err) { r = { error: { message: String(err && err.message || err) } }; }
   if (r.error) {
     const msg = (r.error.code || '') + ' ' + (r.error.message || JSON.stringify(r.error));
@@ -31120,6 +31157,7 @@ async function calRefreshShared() {
     return;
   }
   _calCache = (r.data || []).map(_calRowToEv);
+  _calUpdateArchive();
   const onServer = new Set(_calCache.map(e => e.id));
   _calWritePending(_calReadPending().filter(e => !onServer.has(e.id)));
   const waiting = _calReadPending().length;
@@ -32022,7 +32060,7 @@ function calCancelEditEvent() {
 async function calDeleteEvent(id) {
   if (!id) return;
   const _ev = loadPersonalSchedule().find(e => e.id === id);
-  if (_ev && !_calLocalOnly(_ev)) {
+  if (_ev && !_calLocalOnly(_ev) && !_calArchiveShown.has(id)) {
     if (_ev.delHash) {
       // 작성 시 정한 삭제 비밀번호(또는 관리자 비밀번호)로 삭제
       const pw = prompt('이 일정을 작성할 때 정한 삭제 비밀번호를 입력하세요.\n(관리자 비밀번호도 가능)');
